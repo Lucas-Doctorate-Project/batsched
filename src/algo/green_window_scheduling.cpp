@@ -68,7 +68,7 @@ void GreenWindowScheduling::schedule_runnable_heads(Rational date)
 // order while they fit, and the first one that does not fit keeps a
 // reservation, so the backfill that follows cannot delay it. In the easy mode
 // a job that fits starts at once. In the score mode it is scored like the queue
-// head, so it may be displaced as well.
+// head, so it may be displaced as well, unless it is a context job.
 void GreenWindowScheduling::schedule_heads_behind_displacement(Rational date)
 {
     std::list<SortableJob *>::const_iterator job_it = _queue->begin();
@@ -86,7 +86,7 @@ void GreenWindowScheduling::schedule_heads_behind_displacement(Rational date)
             return;
         }
 
-        if (_heads_behind_displacement == HeadsBehindDisplacement::Score)
+        if (_heads_behind_displacement == HeadsBehindDisplacement::Score && !is_context_job(job))
             schedule_at_scored_window(job, date);
         else
             try_start_immediately(job, date);
@@ -157,7 +157,22 @@ void GreenWindowScheduling::schedule_priority_job(Rational date)
         return;
     }
     _schedule.remove_job(job);
+    if (is_context_job(job))
+    {
+        bool started = try_start_immediately(job, date);
+        PPK_ASSERT_ERROR(started, "Context job '%s' fits at %g, expected it to start", job->id.c_str(), (double)date);
+        return;
+    }
     schedule_at_scored_window(job, date);
+}
+
+// Context jobs rebuild the machine state at the start of a workload extract:
+// jobs already running or waiting then. Like CATS, never delay them for carbon.
+// Batsim prefixes job IDs with the workload name and '!'.
+bool GreenWindowScheduling::is_context_job(const Job *job)
+{
+    const std::string name = job->id.substr(job->id.find('!') + 1);
+    return name.compare(0, 4, "ctx_") == 0;
 }
 
 // Start the job now or hold it for a later window, whichever the score picks.

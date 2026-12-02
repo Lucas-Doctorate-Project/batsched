@@ -87,6 +87,7 @@ private:
 
     bool has_pending_displacement() const;
     bool is_displaced(const Job *job) const;
+    static bool is_context_job(const Job *job);
     IntervalSet machines_held_at(Rational date) const;
     Schedule::JobAlloc insert_at_scored_window(const Job *job, const WindowCandidate &candidate);
     void start_job(const Job *job, const IntervalSet &machines, Rational date);
