@@ -205,3 +205,4 @@ void test_displacement_regressions();
 void test_window_search_regressions();
 void test_minimum_gain_regressions();
 void test_heads_behind_displacement_regressions();
+void test_context_job_regressions();
