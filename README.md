@@ -39,7 +39,7 @@ Here is a quick (and probably outdated) list:
 
 ## CATS-based admission with EASY
 
-The `cats` variant scores a job once at submission using its requested walltime. It searches starts spaced by one trace step from arrival, including arrival and the maximum delay. Its forecast repeats the last 24 hours of completed carbon-intensity samples. It selects the earliest minimum integrated intensity and wakes EASY when the job becomes eligible. Before eligibility the job occupies no nodes and holds no reservation. Eligible jobs retain their original submission time for FCFS. Jobs with an ID beginning with `ctx_` enter EASY immediately.
+The `cats` variant scores a job once at submission using its requested walltime. It searches starts spaced by one trace step from arrival, including arrival and the maximum delay. Its forecast repeats the last 24 hours of completed intensity samples. It selects the earliest minimum integrated intensity and wakes EASY when the job becomes eligible. Before eligibility the job occupies no nodes and holds no reservation. Eligible jobs retain their original submission time for FCFS. Jobs with an ID beginning with `ctx_` enter EASY immediately.
 
 Pass a JSON file with `--variant_options_filepath`. For example:
 
@@ -47,7 +47,7 @@ Pass a JSON file with `--variant_options_filepath`. For example:
 {"history_file": "carbon-with-history.csv", "max_delay_seconds": 21600}
 ```
 
-The CSV uses the Batsim trace columns `timestamp,zone,property,value` and the series `AS0,carbon_intensity`. Supply a regular grid dividing 24 hours and include the day before time zero with negative timestamps. Use `max_delay_seconds = 0` to check EASY equivalence. The log records `cats_admission JOB SUBMITTED ELIGIBLE` for each arrival.
+The CSV uses the Batsim trace columns `timestamp,zone,property,value` and the series `AS0,carbon_intensity`. To score water instead, add `"signal": "water"` and supply the series `AS0,water_intensity`. The option accepts the same values as in `green_window_scheduling`, and `carbon` is the default. Supply a regular grid dividing 24 hours and include the day before time zero with negative timestamps. Use `max_delay_seconds = 0` to check EASY equivalence. The log records `cats_admission JOB SUBMITTED ELIGIBLE` for each arrival.
 
 
 ## Intensity information in the six-hour comparison

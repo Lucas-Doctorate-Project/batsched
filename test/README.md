@@ -18,7 +18,7 @@ This builds and runs the C++ green-window scenarios and the CSV integral oracle.
 
 ### Batsim integration tests
 
-With the experimental Batsim and Batsched binaries on PATH, run the CATS integration tests on the simulation host with `python3 test/test_cats.py -v` from the repository root. They cover historical forecasting, a stand-alone callback, zero delay, and original-submission priority.
+With the experimental Batsim and Batsched binaries on PATH, run the CATS integration tests on the simulation host with `python3 test/test_cats.py -v` from the repository root. They cover historical forecasting, a stand-alone callback, zero delay, original-submission priority, and the water signal.
 
 ``` bash
 nix-shell ../release.nix -A integration_tests --command 'pytest'

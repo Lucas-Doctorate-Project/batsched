@@ -11,7 +11,7 @@ FIXTURES = Path(__file__).resolve().parent
 
 
 class CatsAdmissionTest(unittest.TestCase):
-    def run_schedule(self, specs, budget=21600, variant="cats", forecast=None):
+    def run_schedule(self, specs, budget=21600, variant="cats", forecast=None, signal=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             trace = root / "history.csv"
@@ -20,6 +20,9 @@ class CatsAdmissionTest(unittest.TestCase):
                 for t in range(-86400, 86401, 900):
                     clean = t in (-82800, -81900) if t < 0 else t < 1800
                     out.write(f"{t},AS0,carbon_intensity,{10 if clean else 100}\n")
+                    # water is clean one hour after carbon yesterday, and at 5400-7200 instead of 0-1800
+                    clean = t in (-79200, -78300) if t < 0 else 5400 <= t < 7200
+                    out.write(f"{t},AS0,water_intensity,{10 if clean else 100}\n")
             options = root / "cats.json"
             setup = {"max_delay_seconds": budget, "history_file": str(trace)} if variant == "cats" else {
                 "planning_horizon_seconds": budget, "intensity_trace": str(trace),
@@ -27,6 +30,8 @@ class CatsAdmissionTest(unittest.TestCase):
             }
             if forecast is not None:
                 setup["forecast"] = forecast
+            if signal is not None:
+                setup["signal"] = signal
             options.write_text(json.dumps(setup))
             workload = root / "workload.json"
             workload.write_text(json.dumps({
@@ -62,6 +67,14 @@ class CatsAdmissionTest(unittest.TestCase):
             for forecast, expected in (("previous_day", previous), ("known_future", 1)):
                 with self.subTest(variant=variant, forecast=forecast):
                     self.assertEqual(self.run_schedule(specs, variant=variant, forecast=forecast), {"alone": expected})
+
+    def test_water_signal_reads_its_own_series(self):
+        specs = [("alone", 1, 900, 100)]
+        for variant, previous, known in (("cats", 7201, 5401), ("green_window_scheduling", 7200, 5400)):
+            for forecast, expected in (("previous_day", previous), ("known_future", known)):
+                with self.subTest(variant=variant, forecast=forecast):
+                    self.assertEqual(self.run_schedule(specs, variant=variant, forecast=forecast, signal="water"),
+                                     {"alone": expected})
 
     def test_zero_budget(self):
         self.assertEqual(self.run_schedule([("alone", 1, 900, 100)], budget=0), {"alone": 1})

@@ -9,7 +9,20 @@
 namespace
 {
 constexpr double day = 86400;
-const std::string carbon = "carbon_intensity";
+
+// same names as green_window_scheduling; carbon when absent, as before the option existed
+std::string signal_property(const rapidjson::Document &options)
+{
+    if (!options.HasMember("signal"))
+        return "carbon_intensity";
+    if (options["signal"].IsString())
+    {
+        const std::string signal = options["signal"].GetString();
+        if (signal == "carbon" || signal == "water")
+            return signal + "_intensity";
+    }
+    throw std::invalid_argument("cats signal must be carbon or water");
+}
 
 std::string history_file(const rapidjson::Document &options)
 {
@@ -22,11 +35,11 @@ std::string history_file(const rapidjson::Document &options)
 Cats::Cats(Workload *workload, SchedulingDecision *decision, Queue *queue, ResourceSelector *selector,
            double rjms_delay, rapidjson::Document *options)
     : EasyBackfilling(workload, decision, queue, selector, rjms_delay, options),
-      _history(history_file(*options), "AS0"), _previous_day(uses_previous_day(*options, true)),
-      _step(_history.get_sampling_period(carbon))
+      _signal(signal_property(*options)), _history(history_file(*options), "AS0"),
+      _previous_day(uses_previous_day(*options, true)), _step(_history.get_sampling_period(_signal))
 {
     if (!std::isfinite(_step) || _step <= 0 || std::fmod(day, _step) != 0)
-        throw std::invalid_argument("cats requires regular carbon observations on a grid dividing 24 hours");
+        throw std::invalid_argument("cats requires regular " + _signal + " observations on a grid dividing 24 hours");
     if (!options->HasMember("max_delay_seconds") || !(*options)["max_delay_seconds"].IsUint())
         throw std::invalid_argument("cats requires a nonnegative integer max_delay_seconds");
     _max_delay = (*options)["max_delay_seconds"].GetUint();
@@ -41,16 +54,16 @@ double Cats::eligible_at(const Job &job) const
         return arrival;
 
     const double walltime = static_cast<double>(job.walltime) - _rjms_delay;
-    if (!_previous_day && !_history.covers(carbon, arrival, arrival + _max_delay + walltime))
-        throw std::runtime_error("missing future carbon intensity for " + job.id);
+    if (!_previous_day && !_history.covers(_signal, arrival, arrival + _max_delay + walltime))
+        throw std::runtime_error("missing future " + _signal + " for " + job.id);
     // complete cycles cancel between starts only when the forecast repeats a day
     const double remaining = std::fmod(walltime, day);
     auto score = [&](double candidate) {
         const double cost = _previous_day
-            ? _history.previous_day_sum(carbon, arrival, candidate, candidate + remaining)
-            : _history.get_sum(carbon, candidate, candidate + walltime);
+            ? _history.previous_day_sum(_signal, arrival, candidate, candidate + remaining)
+            : _history.get_sum(_signal, candidate, candidate + walltime);
         if (!std::isfinite(cost))
-            throw std::runtime_error("invalid carbon forecast for " + job.id);
+            throw std::runtime_error("invalid " + _signal + " forecast for " + job.id);
         return cost;
     };
 
