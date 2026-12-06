@@ -35,8 +35,7 @@ Cats::Cats(Workload *workload, SchedulingDecision *decision, Queue *queue, Resou
 double Cats::eligible_at(const Job &job) const
 {
     const double arrival = job.submission_time;
-    const auto name = job.id.substr(job.id.find('!') + 1);
-    if (_max_delay == 0 || name.compare(0, 4, "ctx_") == 0 || !job.has_walltime
+    if (_max_delay == 0 || !job.deferrable || !job.has_walltime
         || job.nb_requested_resources > _nb_machines)
         return arrival;
 

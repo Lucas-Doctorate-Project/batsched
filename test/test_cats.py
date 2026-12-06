@@ -1,4 +1,4 @@
-"""CATS admission regressions. Run with batsim and batsched in PATH on the simulation host."""
+"""CATS admission and non-deferrable job regressions. Run with batsim and batsched in PATH on the simulation host."""
 
 import csv
 import json
@@ -11,7 +11,9 @@ FIXTURES = Path(__file__).resolve().parent
 
 
 class CatsAdmissionTest(unittest.TestCase):
-    def run_schedule(self, specs, budget=21600, variant="cats", forecast=None):
+    def run_schedule(self, specs, budget=21600, variant="cats", forecast=None, extra=None):
+        """Start times by job. extra adds or replaces workload fields of a job, by name."""
+        extra = extra or {}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             trace = root / "history.csv"
@@ -31,7 +33,8 @@ class CatsAdmissionTest(unittest.TestCase):
             workload = root / "workload.json"
             workload.write_text(json.dumps({
                 "nb_res": 2,
-                "jobs": [{"id": name, "res": 2, "walltime": walltime, "subtime": arrival, "profile": name}
+                "jobs": [{"id": name, "res": 2, "walltime": walltime, "subtime": arrival, "profile": name,
+                          **extra.get(name, {})}
                          for name, arrival, walltime, runtime in specs],
                 "profiles": {name: {"type": "delay", "delay": runtime}
                              for name, arrival, walltime, runtime in specs},
@@ -69,6 +72,25 @@ class CatsAdmissionTest(unittest.TestCase):
     def test_original_fcfs_order_after_admission(self):
         specs = [("ctx_block", 0, 7200, 5400), ("older", 1, 900, 100), ("newer", 3600, 900, 100)]
         self.assertEqual(self.run_schedule(specs), {"ctx_block": 0, "older": 5400, "newer": 5500})
+
+    def test_non_deferrable_job_starts_at_arrival(self):
+        # Deferrable, this job waits for the clean hour (see the off-grid arrival test).
+        for variant in ("cats", "green_window_scheduling"):
+            with self.subTest(variant=variant):
+                schedule = self.run_schedule([("alone", 1, 900, 100)], variant=variant,
+                                             extra={"alone": {"deferrable": False}})
+                self.assertEqual(schedule, {"alone": 1})
+
+    def test_greenfilling_backfills_a_non_deferrable_job_above_the_average(self):
+        # From 1800 the intensity is above its moving average, so Greenfilling
+        # blocks backfill. "small" fits beside "long" before "head"'s reservation.
+        specs = [("long", 0, 7200, 7200), ("head", 1900, 900, 100), ("small", 2000, 900, 100)]
+        extra = {"long": {"res": 1}, "small": {"res": 1}}
+        for deferrable, small_start in ((True, 7300), (False, 2000)):
+            with self.subTest(deferrable=deferrable):
+                extra["small"]["deferrable"] = deferrable
+                schedule = self.run_schedule(specs, variant="greenfilling", extra=extra)
+                self.assertEqual(schedule, {"long": 0, "head": 7200, "small": small_start})
 
 
 if __name__ == "__main__":
