@@ -37,10 +37,15 @@ GreenWindowScheduling::GreenWindowScheduling(Workload *workload, SchedulingDecis
     , _computing_watts(get_optional_positive_double_option(variant_options, "computing_watts", DEFAULT_COMPUTING_WATTS))
     , _idle_watts(get_optional_positive_double_option(variant_options, "idle_watts", DEFAULT_IDLE_WATTS))
     , _min_relative_gain(get_min_relative_gain_option(variant_options))
+    , _prices_delay(variant_options->HasMember("delay_price"))
+    , _delay_price(get_delay_price_option(variant_options))
     , _heads_behind_displacement(get_heads_behind_displacement_option(variant_options))
     , _green_window_scheduling_debug(get_optional_bool_option(variant_options, "green_window_scheduling_debug", false))
 {
     PPK_ASSERT_ERROR(_intensity != nullptr, "Invalid intensity source: got null, expected GreenWindowIntensity");
+    PPK_ASSERT_ERROR(!_prices_delay || _computing_watts > _idle_watts,
+        "Invalid options: delay_price needs computing_watts above idle_watts (got %g and %g)", _computing_watts,
+        _idle_watts);
     _window_step = configured_window_step(variant_options);
 }
 
@@ -141,6 +146,22 @@ double GreenWindowScheduling::get_min_relative_gain_option(rapidjson::Document *
     double value = (*variant_options)[option_name].GetDouble();
     PPK_ASSERT_ERROR(
         value >= 0.0 && value < 1.0, "Invalid options: '%s' should be in [0, 1) (got %g)", option_name, value);
+    return value;
+}
+
+// Optional, in the signal's unit per kWh per hour of delay. Absent keeps the original score. 0 is valid: it
+// scores the footprint alone, without the hole's idle.
+double GreenWindowScheduling::get_delay_price_option(rapidjson::Document *variant_options)
+{
+    const char *option_name = "delay_price";
+    if (!variant_options->HasMember(option_name))
+        return 0.0;
+
+    PPK_ASSERT_ERROR(
+        (*variant_options)[option_name].IsNumber(), "Invalid options: '%s' should be a number", option_name);
+
+    double value = (*variant_options)[option_name].GetDouble();
+    PPK_ASSERT_ERROR(value >= 0.0, "Invalid options: '%s' should be non-negative (got %g)", option_name, value);
     return value;
 }
 
