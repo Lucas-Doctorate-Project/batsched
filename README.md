@@ -54,6 +54,10 @@ The CSV uses the Batsim trace columns `timestamp,zone,property,value` and the se
 
 A job with `"deferrable": false` in the workload is never delayed for the environment. `cats` admits it at arrival, `green_window_scheduling` starts it as soon as it fits, and `greenfilling` backfills it even when the intensity is above its moving average. Jobs are deferrable by default. Batsim forwards the field to the scheduler with the rest of the job description.
 
+## Delay price in green window scheduling
+
+By default, `green_window_scheduling` scores a window by the job's energy in it plus the idle energy of its nodes from the first time it could run until the window. The idle term acts as a hidden delay cost, priced per node and by `idle_watts`. With the `delay_price` option the score is instead `nodes x (computing_watts - idle_watts) x (intensity integral over the window + delay_price x walltime x delay in hours)`. The first term is what running in the window adds to the footprint when the nodes stay on, so `idle_watts` scales the score but does not change the choice. The second prices the delay by area, like the area-weighted response time. One hour of delay costs as much as running the job at an intensity `delay_price` higher, so the price is in the signal's unit per kWh per hour, such as `{"delay_price": 0.9}` for 0.9 gCO2eq/kWh per hour. 0 scores the footprint alone. Leave the option out to keep the original score.
+
 ## Intensity information in the six-hour comparison
 
 Both `cats` and `green_window_scheduling` accept a `forecast` option. The default for `cats` is `previous_day`. The default for `green_window_scheduling` is `known_future`. Set either explicitly to cross the same policies with both information sources.
