@@ -7,12 +7,14 @@
 namespace
 {
 const double JOULES_PER_KWH = 3600000.0;
+const double SECONDS_PER_HOUR = 3600.0;
 }
 
 GreenWindowScheduling::WindowCandidate GreenWindowScheduling::find_best_window(const Job *job, Rational date)
 {
     _intensity->issue_at(static_cast<double>(date));
     const Rational t0 = _displacement_origins.emplace(job, date).first->second;
+    _queue_backlog_seconds = _prices_queue_delay ? compute_queue_backlog_seconds(date) : 0.0;
     // The current runnable date remains a candidate off-grid and at an expired deadline.
     // b46671e renewed the horizon here, allowing successive searches to drift.
     WindowCandidate now;
@@ -118,10 +120,55 @@ IntervalSet GreenWindowScheduling::available_machines_during_period(Rational beg
 // signal's own unit (gCO2eq for carbon, litres for water).
 double GreenWindowScheduling::compute_window_score(const Job *job, Rational t0, Rational begin, Rational end) const
 {
+    if (_prices_delay)
+        return compute_priced_window_score(job, t0, begin, end);
+
     double computing_impact = _computing_watts * intensity_sum(begin, end);
     double idle_impact = (begin > t0) ? _idle_watts * intensity_sum(t0, begin) : 0.0;
 
     return (double)job->nb_requested_resources * (computing_impact + idle_impact) / JOULES_PER_KWH;
+}
+
+// What running in the window adds to the footprint, plus a price for the delay.
+// The nodes are on whether the job runs or not, so only the power above idle
+// moves with it and the idle of the hole costs nothing: the footprint depends
+// only on when the nodes are busy. Each hour from t0 to begin costs as much as
+// running the job at an intensity delay_price higher. Like the delay of the
+// area-weighted response time, the price grows with nodes x walltime.
+//
+// With price_queue_delay, it also prices the wait the hold passes on to the
+// queue. The held nodes idle while jobs wait for capacity, so on a full machine
+// each of those jobs waits about nodes x delay / machine nodes longer. Over a
+// backlog of B node-seconds the area-weighted wait then grows by
+// nodes x delay x B / machine nodes: the job's own wait with B / machine nodes
+// in place of its walltime. Returned in the signal's own unit.
+double GreenWindowScheduling::compute_priced_window_score(
+    const Job *job, Rational t0, Rational begin, Rational end) const
+{
+    double delay_hours = (double)(begin - t0) / SECONDS_PER_HOUR;
+    double delayed_seconds = (double)job->walltime + _queue_backlog_seconds;
+    double priced_intensity_sum = intensity_sum(begin, end) + _delay_price * delayed_seconds * delay_hours;
+
+    return (double)job->nb_requested_resources * (_computing_watts - _idle_watts) * priced_intensity_sum
+        / JOULES_PER_KWH;
+}
+
+// The queued work that a hold would make wait longer, in seconds of the whole
+// machine: nodes x walltime of every queued job that cannot start at date, over
+// the machine's nodes. The jobs that fit now start whatever the held job does,
+// the job being scored among them, and the displaced ones already hold their
+// nodes, so neither counts. 0 when nobody waits for capacity, where holding
+// costs the others nothing.
+double GreenWindowScheduling::compute_queue_backlog_seconds(Rational date) const
+{
+    double backlog_node_seconds = 0.0;
+    for (std::list<SortableJob *>::const_iterator job_it = _queue->begin(); job_it != _queue->end(); ++job_it)
+    {
+        const Job *queued = (*job_it)->job;
+        if (!is_displaced(queued) && !fits_immediately(queued, date))
+            backlog_node_seconds += queued->nb_requested_resources * (double)queued->walltime;
+    }
+    return backlog_node_seconds / _nb_machines;
 }
 
 double GreenWindowScheduling::intensity_sum(Rational begin, Rational end) const

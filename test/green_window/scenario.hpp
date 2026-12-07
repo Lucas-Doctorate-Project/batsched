@@ -90,8 +90,10 @@ struct WithoutNewOptions
 class GreenWindowScenario
 {
 public:
+    /** extra_options is a JSON object merged into the options, such as {"delay_price": 0}. */
     explicit GreenWindowScenario(int machines = 4, std::vector<double> blocks = { 100 }, double horizon = 20,
-        double min_relative_gain = 0, const std::string &heads_behind_displacement = "backfill")
+        double min_relative_gain = 0, const std::string &heads_behind_displacement = "backfill",
+        const std::string &extra_options = "{}")
         : queue(&order)
         , trace(new FakeGreenWindowIntensity(std::move(blocks)))
     {
@@ -100,6 +102,12 @@ public:
         options.AddMember("min_relative_gain", min_relative_gain, allocator);
         options.AddMember("heads_behind_displacement",
             rapidjson::Value(heads_behind_displacement.c_str(), allocator), allocator);
+        rapidjson::Document extra;
+        extra.Parse(extra_options.c_str());
+        require_green_window(!extra.HasParseError() && extra.IsObject(), "Expected a JSON object of extra options");
+        for (rapidjson::Value::MemberIterator member = extra.MemberBegin(); member != extra.MemberEnd(); ++member)
+            options.AddMember(rapidjson::Value(member->name, allocator), rapidjson::Value(member->value, allocator),
+                allocator);
         start_scheduler(machines);
     }
 
@@ -207,3 +215,4 @@ void test_window_search_regressions();
 void test_minimum_gain_regressions();
 void test_heads_behind_displacement_regressions();
 void test_non_deferrable_job_regressions();
+void test_delay_price_regressions();

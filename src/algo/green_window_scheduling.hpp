@@ -64,6 +64,7 @@ private:
     static bool get_optional_bool_option(
         rapidjson::Document *variant_options, const char *option_name, bool default_value);
     static double get_min_relative_gain_option(rapidjson::Document *variant_options);
+    static double get_delay_price_option(rapidjson::Document *variant_options);
     static HeadsBehindDisplacement get_heads_behind_displacement_option(rapidjson::Document *variant_options);
 
     Rational configured_window_step(rapidjson::Document *variant_options) const;
@@ -102,6 +103,8 @@ private:
     IntervalSet available_machines_during_period(Rational begin, Rational end) const;
 
     double compute_window_score(const Job *job, Rational t0, Rational begin, Rational end) const;
+    double compute_priced_window_score(const Job *job, Rational t0, Rational begin, Rational end) const;
+    double compute_queue_backlog_seconds(Rational date) const;
     double intensity_sum(Rational begin, Rational end) const;
 
     void request_displaced_start_calls(Rational date);
@@ -124,6 +127,14 @@ private:
 
     // Fraction in [0, 1) by which a window must cut the score of starting now to displace the job.
     double _min_relative_gain = 0.0;
+
+    // Set by the delay_price option: score with compute_priced_window_score instead of charging the hole's idle.
+    bool _prices_delay = false;
+    double _delay_price = 0.0;
+    // Set by the price_queue_delay option: also price the wait a hold passes on to the queue.
+    bool _prices_queue_delay = false;
+    // The queue backlog seen by the current search (compute_queue_backlog_seconds), 0 without price_queue_delay.
+    double _queue_backlog_seconds = 0.0;
 
     HeadsBehindDisplacement _heads_behind_displacement = HeadsBehindDisplacement::Backfill;
 
