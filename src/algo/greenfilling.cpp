@@ -152,32 +152,31 @@ void Greenfilling::make_decisions(double date,
         LOG_F(INFO, "  intensity=%g, ema=%g, initialized=%d", _intensity, _ema, (int)_ema_initialized);
     }
 
-    // If no resources have been released, try to backfill newly-queued jobs (if allowed)
+    // If no resources have been released, try to backfill newly-queued jobs
+    // (if allowed). Non-deferrable jobs backfill as under EASY, whatever the intensity.
     if (_jobs_ended_recently.empty())
     {
-        if (allow_backfilling)
+        int nb_available_machines = _schedule.begin()->available_machines.size();
+
+        for (unsigned int i = 0; i < recently_queued_jobs.size() && nb_available_machines > 0; ++i)
         {
-            int nb_available_machines = _schedule.begin()->available_machines.size();
+            const string & new_job_id = recently_queued_jobs[i];
+            const Job * new_job = (*_workload)[new_job_id];
 
-            for (unsigned int i = 0; i < recently_queued_jobs.size() && nb_available_machines > 0; ++i)
+            if ((allow_backfilling || !new_job->deferrable) &&
+                _queue->contains_job(new_job) &&
+                new_job != priority_job_after &&
+                new_job->nb_requested_resources <= nb_available_machines)
             {
-                const string & new_job_id = recently_queued_jobs[i];
-                const Job * new_job = (*_workload)[new_job_id];
-
-                if (_queue->contains_job(new_job) &&
-                    new_job != priority_job_after &&
-                    new_job->nb_requested_resources <= nb_available_machines)
+                Schedule::JobAlloc alloc = _schedule.add_job_first_fit(new_job, _selector);
+                if (alloc.started_in_first_slice)
                 {
-                    Schedule::JobAlloc alloc = _schedule.add_job_first_fit(new_job, _selector);
-                    if (alloc.started_in_first_slice)
-                    {
-                        _decision->add_execute_job(new_job_id, alloc.used_machines, date);
-                        _queue->remove_job(new_job);
-                        nb_available_machines -= new_job->nb_requested_resources;
-                    }
-                    else
-                        _schedule.remove_job(new_job);
+                    _decision->add_execute_job(new_job_id, alloc.used_machines, date);
+                    _queue->remove_job(new_job);
+                    nb_available_machines -= new_job->nb_requested_resources;
                 }
+                else
+                    _schedule.remove_job(new_job);
             }
         }
     }
@@ -207,7 +206,7 @@ void Greenfilling::make_decisions(double date,
                 else
                     ++job_it;
             }
-            else if (allow_backfilling) // Non-priority job: only if backfilling allowed
+            else if (allow_backfilling || !job->deferrable) // Non-priority job: only if backfilling allowed
             {
                 Schedule::JobAlloc alloc = _schedule.add_job_first_fit(job, _selector);
 

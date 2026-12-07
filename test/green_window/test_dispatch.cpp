@@ -74,7 +74,7 @@ int main()
         test_window_search_regressions();
         test_minimum_gain_regressions();
         test_heads_behind_displacement_regressions();
-        test_context_job_regressions();
+        test_non_deferrable_job_regressions();
         std::cout << "Green-window regressions passed\n";
         return 0;
     }

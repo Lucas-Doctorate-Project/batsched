@@ -16,6 +16,8 @@ struct Job
     int nb_requested_resources;
     Rational walltime;
     bool has_walltime = true;
+    // false: the environmental policies start it as plain EASY would, never later
+    bool deferrable = true;
     double submission_time = 0;
     double completion_time = -1;
     mutable std::map<Rational, JobAlloc*> allocations;

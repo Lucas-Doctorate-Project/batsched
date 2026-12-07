@@ -126,10 +126,11 @@ public:
         scheduler->on_simulation_start(0, options);
     }
 
-    const Job *add_job(const std::string &identifier, int machines, int walltime, double submission = 0)
+    const Job *add_job(const std::string &identifier, int machines, int walltime, double submission = 0,
+        bool deferrable = true)
     {
         const std::string description = "{\"id\":\"" + identifier + "\",\"res\":" + std::to_string(machines)
-            + ",\"walltime\":" + std::to_string(walltime) + "}";
+            + ",\"walltime\":" + std::to_string(walltime) + (deferrable ? "" : ",\"deferrable\":false") + "}";
         workload.add_job_from_json_description_string(description, identifier, submission);
         return workload[identifier];
     }
@@ -205,4 +206,4 @@ void test_displacement_regressions();
 void test_window_search_regressions();
 void test_minimum_gain_regressions();
 void test_heads_behind_displacement_regressions();
-void test_context_job_regressions();
+void test_non_deferrable_job_regressions();
