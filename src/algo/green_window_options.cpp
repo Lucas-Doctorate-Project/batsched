@@ -39,6 +39,7 @@ GreenWindowScheduling::GreenWindowScheduling(Workload *workload, SchedulingDecis
     , _min_relative_gain(get_min_relative_gain_option(variant_options))
     , _prices_delay(variant_options->HasMember("delay_price"))
     , _delay_price(get_delay_price_option(variant_options))
+    , _prices_queue_delay(get_optional_bool_option(variant_options, "price_queue_delay", false))
     , _heads_behind_displacement(get_heads_behind_displacement_option(variant_options))
     , _green_window_scheduling_debug(get_optional_bool_option(variant_options, "green_window_scheduling_debug", false))
 {
@@ -46,6 +47,7 @@ GreenWindowScheduling::GreenWindowScheduling(Workload *workload, SchedulingDecis
     PPK_ASSERT_ERROR(!_prices_delay || _computing_watts > _idle_watts,
         "Invalid options: delay_price needs computing_watts above idle_watts (got %g and %g)", _computing_watts,
         _idle_watts);
+    PPK_ASSERT_ERROR(!_prices_queue_delay || _prices_delay, "Invalid options: price_queue_delay needs delay_price");
     _window_step = configured_window_step(variant_options);
 }
 
