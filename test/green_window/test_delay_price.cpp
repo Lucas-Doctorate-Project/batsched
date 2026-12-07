@@ -69,9 +69,92 @@ static void logs_the_priced_score()
         "Unexpected impact in " + records[0]);
 }
 
+// The scenarios below price the queue's wait on 4 machines. A job runs on 2 of
+// them until 100, then the 2-node head and a 4-node job arrive at 0, with the
+// trace of waits_only_when_the_gain_beats_the_delay_price. The 4-node job cannot
+// start before 100, so the backlog is 4 x 10 node-seconds over 4 machines,
+// 10 s. The head's delay of 10/3600 h then costs delay_price x (10 + 10) x
+// 10/3600 instead of delay_price x 10 x 10/3600.
+static const std::string QUEUE_DELAY_PRICE = R"({"delay_price": 3500, "price_queue_delay": true})";
+
+static void queue_a_blocked_job_behind_the_head(GreenWindowScenario &scenario)
+{
+    scenario.add_job("running", 2, 100);
+    scenario.dispatch(0, { "running" }); // on the flat trace, so it starts at 0
+    scenario.trace->values = { 100, 90 };
+    scenario.add_job("a_head", 2, 10);
+    scenario.add_job("b_blocked", 4, 10);
+}
+
+// The gain of 100 beats 3500 x 10 x 10/3600 = 97 but not 3500 x 20 x 10/3600 = 194.
+static void charges_the_wait_passed_on_to_the_queue()
+{
+    GreenWindowScenario own_delay(4, { 100 }, 10, 0, "backfill", R"({"delay_price": 3500})");
+    queue_a_blocked_job_behind_the_head(own_delay);
+    own_delay.dispatch(0, { "a_head", "b_blocked" });
+    own_delay.expect_started({});
+    own_delay.expect_callback(10);
+
+    GreenWindowScenario queue_delay(4, { 100 }, 10, 0, "backfill", QUEUE_DELAY_PRICE);
+    queue_a_blocked_job_behind_the_head(queue_delay);
+    queue_delay.dispatch(0, { "a_head", "b_blocked" });
+    queue_delay.expect_started({ "a_head" });
+}
+
+// A queued job that fits now starts whatever the head does, so it adds nothing
+// and the head waits as without price_queue_delay.
+static void leaves_out_queued_jobs_that_can_start_now()
+{
+    GreenWindowScenario scenario(4, { 100, 90 }, 10, 0, "backfill", QUEUE_DELAY_PRICE);
+    scenario.add_job("a_head", 2, 10);
+    scenario.add_job("b_fits", 2, 10);
+    scenario.dispatch(0, { "a_head", "b_fits" });
+    scenario.expect_started({ "b_fits" });
+    scenario.expect_callback(10);
+}
+
+// In the score mode a 3-node job is displaced first, holding 3 of the 4 nodes.
+// It cannot start now outside its own hold, but it does not wait for capacity,
+// so the 1-node job behind it sees no backlog and waits as well. Counting the
+// displaced job, 3 x 10 / 4 = 7.5 s, would make the delay cost
+// 3500 x 17.5 x 10/3600 = 170, above the gain of 100.
+static void leaves_out_displaced_jobs()
+{
+    GreenWindowScenario scenario(4, { 100, 90 }, 10, 0, "score", QUEUE_DELAY_PRICE);
+    scenario.add_job("a_first", 3, 10);
+    scenario.add_job("b_second", 1, 10);
+    scenario.dispatch(0, { "a_first", "b_second" });
+    scenario.expect_started({});
+    scenario.expect_callback(10);
+}
+
+static void logs_the_score_with_the_queue_backlog()
+{
+    GreenWindowScenario scenario(4, { 100 }, 10, 0, "backfill", R"({"delay_price": 1000, "price_queue_delay": true})");
+    queue_a_blocked_job_behind_the_head(scenario);
+    GreenWindowSchedulingTestAccess::enable_debug_log(*scenario.scheduler);
+
+    std::vector<std::string> records;
+    loguru::add_callback("queue-delay-test", capture_log, &records, loguru::Verbosity_INFO);
+    scenario.dispatch(0, { "a_head", "b_blocked" });
+    loguru::remove_callback("queue-delay-test");
+
+    require_green_window(records.size() == 1, "Expected one record, got " + std::to_string(records.size()));
+    rapidjson::Document record;
+    record.Parse(records[0].c_str());
+    require_green_window(record["begin"].GetDouble() == 10, "Expected the window at 10, got " + records[0]);
+    require_green_window(
+        std::abs(record["impact"].GetDouble() - 2 * 310 * (10 * 90 + 1000 * (10 + 10) * (10 / 3600.0)) / 3.6e6) < 1e-12,
+        "Unexpected impact in " + records[0]);
+}
+
 void test_delay_price_regressions()
 {
     ignores_the_idle_of_the_hole();
     waits_only_when_the_gain_beats_the_delay_price();
     logs_the_priced_score();
+    charges_the_wait_passed_on_to_the_queue();
+    leaves_out_queued_jobs_that_can_start_now();
+    leaves_out_displaced_jobs();
+    logs_the_score_with_the_queue_backlog();
 }
