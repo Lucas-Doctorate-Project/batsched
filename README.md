@@ -50,6 +50,16 @@ Pass a JSON file with `--variant_options_filepath`. For example:
 The CSV uses the Batsim trace columns `timestamp,zone,property,value` and the series `AS0,carbon_intensity`. To score water instead, add `"signal": "water"` and supply the series `AS0,water_intensity`. The option accepts the same values as in `green_window_scheduling`, and `carbon` is the default. Supply a regular grid dividing 24 hours and include the day before time zero with negative timestamps. Use `max_delay_seconds = 0` to check EASY equivalence. The log records `cats_admission JOB SUBMITTED ELIGIBLE` for each arrival.
 
 
+## Capacity withholding with EASY
+
+The `capacity_withholding` variant is EASY with `withheld_nodes` nodes kept out of the plan during the dirtiest slots of each day. At the first decision of each day it plans that day and the next from the forecast. The dirty slots of a day are the `dirty_fraction` share of its trace steps with the highest forecast intensity, the earliest first among equal values. In each dirty block the plan gets fake jobs on the free nodes, up to the withheld nodes, so a job starts only if its walltime fits beside them. Running jobs and the head's existing reservation are never moved. A head wider than the machine minus the withheld nodes shrinks the cap while it waits, so it never starves. Nothing is withheld while a non-deferrable job waits. At the end of each block the whole queue is traversed again.
+
+```json
+{"intensity_trace": "trace.csv", "intensity_zone": "AS0", "signal": "carbon", "withheld_nodes": 200, "dirty_fraction": 0.25}
+```
+
+`signal` is `carbon` or `water`. `forecast` is `known_future` (default) or `previous_day`, which repeats the 24 hours of completed samples before midnight for both days and needs the day before time zero in the trace. The trace step must divide 24 hours. With `withheld_nodes = 0` (default) the variant is EASY. The log records one `{"event":"capacity_blocks","issued":…,"withheld_nodes":…,"blocks":[[begin,end],…]}` record per plan.
+
 ## Non-deferrable jobs
 
 A job with `"deferrable": false` in the workload is never delayed for the environment. `cats` admits it at arrival, `green_window_scheduling` starts it as soon as it fits, and `greenfilling` backfills it even when the intensity is above its moving average. Jobs are deferrable by default. Batsim forwards the field to the scheduler with the rest of the job description.

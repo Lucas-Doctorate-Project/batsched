@@ -1,0 +1,123 @@
+"""Capacity withholding regressions. Run with batsim and batsched in PATH on the simulation host.
+
+On two hosts, one node is withheld during the dirtiest quarter of each day. The trace makes
+[3600, 25200) the dirty block of day 0 for carbon, and [43200, 64800) the dirty block of the
+previous day (repeated by the previous-day forecast) and of water.
+"""
+
+import csv
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+FIXTURES = Path(__file__).resolve().parent
+DAY = 86400
+CARBON_BLOCK = (3600, 25200)
+OTHER_BLOCK = (43200, 64800)
+# "long" holds one node through the day, so a second one-node job only runs outside a block
+LONG = ("long", 0, 200000, 100000)
+
+
+def is_dirty(t, block):
+    return block[0] <= t % DAY < block[1]
+
+
+class CapacityWithholdingTest(unittest.TestCase):
+    def run_schedule(self, specs, variant="capacity_withholding", options=None, extra=None):
+        """Start times by job. extra adds or replaces workload fields of a job, by name."""
+        extra = extra or {}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            trace = root / "trace.csv"
+            with trace.open("w") as out:
+                out.write("timestamp,zone,property,value\n")
+                for t in range(-DAY, 2 * DAY, 900):
+                    carbon = is_dirty(t, OTHER_BLOCK if t < 0 else CARBON_BLOCK)
+                    out.write(f"{t},AS0,carbon_intensity,{100 if carbon else 10}\n")
+                    out.write(f"{t},AS0,water_intensity,{100 if is_dirty(t, OTHER_BLOCK) else 10}\n")
+            setup = {"intensity_trace": str(trace), "intensity_zone": "AS0", "signal": "carbon",
+                     "withheld_nodes": 1, **(options or {})}
+            options_file = root / "options.json"
+            options_file.write_text(json.dumps(setup))
+            workload = root / "workload.json"
+            workload.write_text(json.dumps({
+                "nb_res": 2,
+                "jobs": [{"id": name, "res": 1, "walltime": walltime, "subtime": arrival, "profile": name,
+                          **extra.get(name, {})}
+                         for name, arrival, walltime, runtime in specs],
+                "profiles": {name: {"type": "delay", "delay": runtime}
+                             for name, arrival, walltime, runtime in specs},
+            }))
+            socket = ["--socket-endpoint", f"ipc://{root}/sock"]
+            with (root / "log").open("w") as log:
+                sched = subprocess.Popen(["batsched", "-v", variant, "--variant_options_filepath", options_file,
+                                          *socket], stdout=log, stderr=log)
+                try:
+                    subprocess.run(["batsim", "-p", FIXTURES / "platforms/green_window/green2hosts.xml",
+                                    "-w", workload, "-e", root / "out", "--environmental-footprint-dynamic",
+                                    FIXTURES / "traces/batsim_env_footprint.csv", *socket],
+                                   stdout=log, stderr=log, check=True, timeout=30)
+                    self.assertEqual(sched.wait(timeout=5), 0)
+                finally:
+                    if sched.poll() is None:
+                        sched.kill()
+                        sched.wait()
+            with (root / "out_jobs.csv").open() as stream:
+                return {j["job_id"]: float(j["starting_time"]) for j in csv.DictReader(stream)}
+
+    def test_zero_withheld_nodes_is_easy(self):
+        specs = [LONG, ("a", 7200, 900, 100), ("b", 7300, 7200, 3600), ("c", 7400, 900, 100)]
+        easy = self.run_schedule(specs, variant="easy_bf")
+        self.assertEqual(self.run_schedule(specs, options={"withheld_nodes": 0}), easy)
+        self.assertEqual(easy["a"], 7200)
+
+    def test_arrival_in_a_block_waits_for_its_end(self):
+        self.assertEqual(self.run_schedule([LONG, ("probe", 7200, 900, 100)]), {"long": 0, "probe": 25200})
+
+    def test_walltime_crossing_a_block_waits(self):
+        # The job would end long before the block, but it plans by walltime.
+        self.assertEqual(self.run_schedule([LONG, ("probe", 1, 7200, 100)]), {"long": 0, "probe": 25200})
+
+    def test_head_wider_than_the_cap_does_not_starve(self):
+        # Two nodes for longer than the 18 clean hours of a day: under a one-node cap it never fits.
+        schedule = self.run_schedule([("wide", 7200, 70000, 100)], extra={"wide": {"res": 2}})
+        self.assertEqual(schedule, {"wide": 7200})
+
+    def test_event_inside_a_block_with_no_free_node(self):
+        # "full" holds both nodes when the block begins, so nothing is withheld there; "c" wakes the scheduler inside it.
+        specs = [("full", 0, 7200, 7000), ("b", 100, 900, 100), ("c", 4000, 900, 100)]
+        schedule = self.run_schedule(specs, extra={"full": {"res": 2}})
+        self.assertEqual(schedule, {"full": 0, "b": 7000, "c": 7100})
+
+    def test_non_deferrable_job_starts_at_arrival(self):
+        for deferrable, start in ((True, 25200), (False, 7200)):
+            with self.subTest(deferrable=deferrable):
+                schedule = self.run_schedule([LONG, ("probe", 7200, 900, 100)],
+                                             extra={"probe": {"deferrable": deferrable}})
+                self.assertEqual(schedule, {"long": 0, "probe": start})
+
+    def test_previous_day_and_known_future_choose_different_blocks(self):
+        for forecast, start in (("known_future", 25200), ("previous_day", 7200)):
+            with self.subTest(forecast=forecast):
+                schedule = self.run_schedule([LONG, ("probe", 7200, 900, 100)], options={"forecast": forecast})
+                self.assertEqual(schedule["probe"], start)
+
+    def test_reservation_left_inside_a_new_block_moves_to_its_end(self):
+        # The head reserves r's walltime end (100000), clean in the day-0 plan. z's arrival issues the
+        # day-1 plan, which makes [90000, 111600) dirty while no node is free, and r ends early inside it.
+        specs = [("long", 0, 200000, 150000), ("r", 70000, 30000, 25000), ("head", 80000, 20000, 100),
+                 ("z", 87000, 900, 100)]
+        schedule = self.run_schedule(specs, options={"forecast": "previous_day"})
+        self.assertEqual(schedule["head"], 111600)
+
+    def test_water_signal_reads_its_own_series(self):
+        for signal, start in (("carbon", 25200), ("water", 7200)):
+            with self.subTest(signal=signal):
+                schedule = self.run_schedule([LONG, ("probe", 7200, 900, 100)], options={"signal": signal})
+                self.assertEqual(schedule["probe"], start)
+
+
+if __name__ == "__main__":
+    unittest.main()
