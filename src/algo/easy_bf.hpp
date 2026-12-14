@@ -29,6 +29,8 @@ public:
 
 protected:
     virtual void enqueue_job(const Job *job, SortableJobOrder::UpdateInformation *update_info);
+    virtual void on_schedule_present_updated(double date) { (void) date; }
+    virtual bool must_traverse_whole_queue() const { return !_jobs_ended_recently.empty(); }
     Schedule _schedule;
     bool _debug = false;
 };
