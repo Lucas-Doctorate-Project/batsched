@@ -2,7 +2,7 @@
 
 #include <memory>
 #include <set>
-#include <utility>
+#include <string>
 #include <vector>
 
 #include "csv_parser.hpp"
@@ -40,7 +40,15 @@ private:
     // The day-ahead plan
     void plan_day(double day_begin, double issued);
     std::vector<double> forecast_day(double day_begin, double issued) const;
-    void append_blocks(const std::vector<bool> &dirty_slots, double day_begin);
+    void append_dirty_blocks(const std::vector<double> &forecast, const std::vector<bool> &dirty, double day_begin);
+    void append_block(double begin, double end, int nodes);
+    int compute_block_target(const std::vector<double> &forecast, size_t first, size_t stop, double end) const;
+    long double forecast_mean_after_block(const std::vector<double> &forecast, size_t stop, double end) const;
+    int scale_target_by_contrast(double contrast) const;
+
+    // The plan log
+    std::string format_blocks_json() const;
+    std::string format_targets_json() const;
     void log_plan() const;
 
     // Once EASY has moved the plan's present
@@ -58,9 +66,18 @@ private:
     bool _previous_day;
     int _withheld_nodes;
     double _dirty_fraction;
+    // Only one option may be set. Zero is a valid historical value, not the off switch.
+    double _premium_threshold;
+    double _contrast_sigma;
     double _step;
     double _issued;
-    std::vector<std::pair<double, double>> _blocks;
+    struct Block
+    {
+        double begin;
+        double end;
+        int nodes; // target before head and availability limits
+    };
+    std::vector<Block> _blocks;
     std::set<double> _pending_block_ends;
     bool _capacity_returned = false;
     int _last_withheld = 0;
