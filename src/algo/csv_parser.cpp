@@ -90,6 +90,33 @@ void CSV_Parser::parse_csv()
     build_integrals();
 }
 
+// Mix pointwise before building prefix sums. All policies then use the same
+// trace for instantaneous observations, interval costs and previous-day forecasts.
+void CSV_Parser::add_joint_intensity(double carbon_weight)
+{
+    if (!(carbon_weight > 0 && carbon_weight < 1))
+        throw invalid_argument("joint signal has an unrepresentable interior weight");
+    const auto carbon = _series.find("carbon_intensity");
+    const auto water = _series.find("water_intensity");
+    if (carbon == _series.end() || water == _series.end()
+        || carbon->second.size() != water->second.size()
+        || !isfinite(get_sampling_period("carbon_intensity")))
+        throw invalid_argument("joint signal requires two regular series on the same grid");
+
+    map<double, double> joint;
+    auto w = water->second.begin();
+    for (const auto &c : carbon->second)
+    {
+        if (c.first != w->first || !isfinite(c.second) || !isfinite(w->second)
+            || c.second < 0 || w->second < 0)
+            throw invalid_argument("joint signal requires aligned, finite, nonnegative intensities");
+        joint.emplace_hint(joint.end(), c.first, carbon_weight * c.second + (1 - carbon_weight) * w->second);
+        ++w;
+    }
+    _series["joint_intensity"] = std::move(joint);
+    build_integrals();
+}
+
 void CSV_Parser::build_integrals()
 {
     _integrals.clear();

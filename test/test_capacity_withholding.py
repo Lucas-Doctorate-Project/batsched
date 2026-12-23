@@ -73,6 +73,15 @@ class CapacityWithholdingTest(unittest.TestCase):
         self.assertEqual(self.run_schedule(specs, options={"withheld_nodes": 0}), easy)
         self.assertEqual(easy["a"], 7200)
 
+    def test_joint_signal_ranks_slots_by_scaled_weight(self):
+        # Both series jump by 90. Smaller carbon sigma puts more weight on its
+        # block. With equal scales the earlier block wins the tie.
+        for sigma, start in [(1, 25200), (2, 25200), (4, 7200)]:
+            with self.subTest(carbon_sigma=sigma):
+                options = dict(signal="joint", alpha=.5, carbon_sigma=sigma, water_sigma=2)
+                schedule = self.run_schedule([LONG, ("probe", 7200, 900, 100)], options=options)
+                self.assertEqual(schedule["probe"], start)
+
     def test_arrival_in_a_block_waits_for_its_end(self):
         self.assertEqual(self.run_schedule([LONG, ("probe", 7200, 900, 100)]), {"long": 0, "probe": 25200})
 

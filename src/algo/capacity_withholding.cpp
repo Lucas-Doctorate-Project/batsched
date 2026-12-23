@@ -1,4 +1,5 @@
 #include "capacity_withholding.hpp"
+#include "decision_signal.hpp"
 #include "forecast_mode.hpp"
 
 #include <algorithm>
@@ -17,16 +18,6 @@ std::string required_string(const rapidjson::Document &options, const char *name
     if (!options.HasMember(name) || !options[name].IsString())
         throw std::invalid_argument(std::string("capacity_withholding requires a string ") + name);
     return options[name].GetString();
-}
-
-std::string signal_property(const rapidjson::Document &options)
-{
-    const std::string signal = required_string(options, "signal");
-    if (signal == "carbon")
-        return "carbon_intensity";
-    if (signal == "water")
-        return "water_intensity";
-    throw std::invalid_argument("capacity_withholding signal must be carbon or water");
 }
 
 int withheld_nodes_option(const rapidjson::Document &options)
@@ -81,7 +72,7 @@ CapacityWithholding::CapacityWithholding(Workload *workload, SchedulingDecision 
     ResourceSelector *selector, double rjms_delay, rapidjson::Document *options)
     : EasyBackfilling(workload, decision, queue, selector, rjms_delay, options)
     , _trace(required_string(*options, "intensity_trace"), required_string(*options, "intensity_zone"))
-    , _property(signal_property(*options))
+    , _property(select_decision_signal(*options, _trace))
     , _previous_day(uses_previous_day(*options, false))
     , _withheld_nodes(withheld_nodes_option(*options))
     , _dirty_fraction(dirty_fraction_option(*options))

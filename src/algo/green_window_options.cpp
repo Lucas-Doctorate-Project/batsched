@@ -1,5 +1,6 @@
 #include "green_window_scheduling.hpp"
 #include "forecast_mode.hpp"
+#include "decision_signal.hpp"
 
 #include <cmath>
 #include <loguru.hpp>
@@ -10,9 +11,6 @@
 
 namespace
 {
-const std::string CARBON_INTENSITY_PROPERTY = "carbon_intensity";
-const std::string WATER_INTENSITY_PROPERTY = "water_intensity";
-
 const double DEFAULT_COMPUTING_WATTS = 320.0;
 const double DEFAULT_IDLE_WATTS = 10.0;
 }
@@ -32,7 +30,6 @@ GreenWindowScheduling::GreenWindowScheduling(Workload *workload, SchedulingDecis
     , _intensity_trace(get_intensity_trace_option(variant_options))
     , _intensity_zone(get_required_string_option(variant_options, "intensity_zone"))
     , _intensity(std::move(intensity))
-    , _signal_property(get_signal_property_option(variant_options))
     , _planning_horizon(get_required_positive_double_option(variant_options, "planning_horizon_seconds"))
     , _computing_watts(get_optional_positive_double_option(variant_options, "computing_watts", DEFAULT_COMPUTING_WATTS))
     , _idle_watts(get_optional_positive_double_option(variant_options, "idle_watts", DEFAULT_IDLE_WATTS))
@@ -48,6 +45,7 @@ GreenWindowScheduling::GreenWindowScheduling(Workload *workload, SchedulingDecis
         "Invalid options: delay_price needs computing_watts above idle_watts (got %g and %g)", _computing_watts,
         _idle_watts);
     PPK_ASSERT_ERROR(!_prices_queue_delay || _prices_delay, "Invalid options: price_queue_delay needs delay_price");
+    _signal_property = select_decision_signal(*variant_options, *_intensity);
     _window_step = configured_window_step(variant_options);
 }
 
@@ -86,20 +84,6 @@ std::string GreenWindowScheduling::get_intensity_trace_option(rapidjson::Documen
         return get_required_string_option(variant_options, "intensity_trace");
 
     return get_required_string_option(variant_options, "typical_intensities_file");
-}
-
-std::string GreenWindowScheduling::get_signal_property_option(rapidjson::Document *variant_options)
-{
-    std::string signal = get_required_string_option(variant_options, "signal");
-
-    if (signal == "carbon")
-        return CARBON_INTENSITY_PROPERTY;
-    if (signal == "water")
-        return WATER_INTENSITY_PROPERTY;
-
-    PPK_ASSERT_ERROR(
-        false, "Invalid options: 'signal' should be either 'carbon' or 'water' (got '%s')", signal.c_str());
-    return "";
 }
 
 double GreenWindowScheduling::get_required_positive_double_option(

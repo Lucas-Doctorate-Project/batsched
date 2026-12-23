@@ -37,6 +37,47 @@ Here is a quick (and probably outdated) list:
 [loguru]: https://github.com/emilk/loguru
 [Nix]: https://nixos.org/nix/
 
+## Joint carbon and water decisions
+
+The `cats`, `green_window_scheduling` (with or without a delay price),
+`greenfilling` and `capacity_withholding` variants accept a common decision signal.
+For example, the following CATS configuration uses the previous day.
+
+```json
+{
+  "history_file": "history.csv",
+  "max_delay_seconds": 21600,
+  "forecast": "previous_day",
+  "signal": "joint",
+  "alpha": 0.5,
+  "carbon_sigma": 30.0,
+  "water_sigma": 0.2
+}
+```
+
+Use the same four signal options with the usual `intensity_trace` and
+`intensity_zone` of the other variants. Supply `carbon_intensity` and
+`water_intensity` in one zone on an identical regular grid. Batsched constructs
+the following index in memory before taking integrals, ranking slots or
+updating the moving average. Batsim still accounts for both physical series.
+
+```text
+w = alpha * water_sigma / (alpha * water_sigma + (1 - alpha) * carbon_sigma)
+joint_intensity = w * carbon_intensity + (1 - w) * water_intensity
+```
+
+`alpha` in [0, 1] weights carbon after scaling each signal by its own
+standard deviation. The endpoints directly select the original water (0)
+or carbon (1) column and need no scales. For interior weights, supply positive
+finite standard deviations from observations available before the run.
+For example, calculate them from hourly means over the preceding 28 days.
+The scheduler never estimates them from the future in the trace.
+
+Keep `smoothing_factor` independent of `alpha` in Greenfilling. If pricing
+delay in standard deviations per hour, set `delay_price` to the desired
+multiplier times the standard deviation of the joint index on that same
+history. The index is for scheduling only. It has no physical footprint unit.
+
 ## CATS-based admission with EASY
 
 The `cats` variant scores a job once at submission using its requested walltime. It searches starts spaced by one trace step from arrival, including arrival and the maximum delay. Its forecast repeats the last 24 hours of completed intensity samples. It selects the earliest minimum integrated intensity and wakes EASY when the job becomes eligible. Before eligibility the job occupies no nodes and holds no reservation. Eligible jobs retain their original submission time for FCFS. Non-deferrable jobs enter EASY immediately.
@@ -58,7 +99,7 @@ The `capacity_withholding` variant is EASY with `withheld_nodes` nodes kept out 
 {"intensity_trace": "trace.csv", "intensity_zone": "AS0", "signal": "carbon", "withheld_nodes": 200, "dirty_fraction": 0.25}
 ```
 
-`signal` is `carbon` or `water`. `forecast` is `known_future` (default) or `previous_day`, which repeats the 24 hours of completed samples before midnight for both days and needs the day before time zero in the trace. The trace step must divide 24 hours. With `withheld_nodes = 0` (default) the variant is EASY. The log records one `{"event":"capacity_blocks","issued":…,"withheld_nodes":…,"blocks":[[begin,end],…]}` record per plan.
+`signal` is `carbon`, `water` or `joint`. `forecast` is `known_future` (default) or `previous_day`, which repeats the 24 hours of completed samples before midnight for both days and needs the day before time zero in the trace. The trace step must divide 24 hours. With `withheld_nodes = 0` (default) the variant is EASY. The log records one `{"event":"capacity_blocks","issued":…,"withheld_nodes":…,"blocks":[[begin,end],…]}` record per plan.
 
 ## Non-deferrable jobs
 
