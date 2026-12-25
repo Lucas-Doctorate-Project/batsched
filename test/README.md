@@ -22,6 +22,8 @@ With the experimental Batsim and Batsched binaries on PATH, run the CATS integra
 
 `python3 test/test_capacity_withholding.py -v` covers capacity withholding the same way: EASY with no withheld nodes, arrivals inside a dirty block and walltimes crossing one, a head wider than the cap, non-deferrable jobs, both forecasts and the water signal.
 
+`python3 test/test_greenfilling.py -v` covers Greenfilling the same way: the moving average as the default, the past day's mean and its wake-ups, the head of the queue, a flat, rescaled or altered future intensity, the walltime exemption, non-deferrable jobs, the water signal and refused options.
+
 ``` bash
 nix-shell ../release.nix -A integration_tests --command 'pytest'
 # or just pytest, but you must prepare your env...

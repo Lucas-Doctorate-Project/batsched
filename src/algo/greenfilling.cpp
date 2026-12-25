@@ -1,11 +1,44 @@
 #include "greenfilling.hpp"
 #include "decision_signal.hpp"
 
+#include <cmath>
 #include <loguru.hpp>
+#include <stdexcept>
 
 #include "../pempek_assert.hpp"
 
 using namespace std;
+
+namespace
+{
+constexpr double day = 86400;
+
+bool past_day_mean_option(const rapidjson::Document & options)
+{
+    if (!options.HasMember("backfill_reference"))
+        return false;
+    const auto & value = options["backfill_reference"];
+    if (value.IsString())
+    {
+        const string reference = value.GetString();
+        if (reference == "past_day_mean")
+            return true;
+        if (reference == "moving_average")
+            return false;
+    }
+    throw invalid_argument("greenfilling: backfill_reference must be moving_average or past_day_mean");
+}
+
+double exempt_walltime_option(const rapidjson::Document & options)
+{
+    if (!options.HasMember("exempt_walltime_seconds"))
+        return 0;
+    const auto & value = options["exempt_walltime_seconds"];
+    if (!value.IsNumber() || !isfinite(value.GetDouble()) || value.GetDouble() < 0)
+        throw invalid_argument("greenfilling: exempt_walltime_seconds must be finite and nonnegative");
+    return value.GetDouble();
+}
+}
 
 Greenfilling::Greenfilling(Workload * workload,
                            SchedulingDecision * decision,
@@ -34,6 +67,13 @@ Greenfilling::Greenfilling(Workload * workload,
 
     if (variant_options->HasMember("smoothing_factor"))
         _smoothing_factor = (*variant_options)["smoothing_factor"].GetDouble();
+
+    _uses_past_day_mean = past_day_mean_option(*variant_options);
+    _exempt_walltime = exempt_walltime_option(*variant_options);
+    _trace_step = _intensity_source->get_sampling_period(_signal_property);
+    if (_uses_past_day_mean && (!isfinite(_trace_step) || _trace_step <= 0 || fmod(day, _trace_step) != 0))
+        throw invalid_argument("greenfilling: past_day_mean requires a regular " + _signal_property
+                               + " grid dividing 24 hours");
 
     if (variant_options->HasMember("greenfilling_debug"))
         _greenfilling_debug = (*variant_options)["greenfilling_debug"].GetBool();
@@ -78,16 +118,59 @@ void Greenfilling::sample_intensity(double date)
     if (!std::isnan(value))
     {
         _intensity = value;
-        update_ema(value);
+        if (_uses_past_day_mean)
+            _past_day_mean = compute_past_day_mean(date);
+        else
+            update_ema(value);
     }
+}
+
+double Greenfilling::start_of_trace_step(double date) const
+{
+    return floor(date / _trace_step) * _trace_step;
+}
+
+// The mean of the 24 h of completed samples before the current trace step. It changes only
+// with the step, and so does the decision. No sample from the future enters it.
+double Greenfilling::compute_past_day_mean(double date) const
+{
+    const double end = start_of_trace_step(date);
+    if (!_intensity_source->covers(_signal_property, end - day, end))
+        throw runtime_error("greenfilling: past_day_mean needs the 24 hours of " + _signal_property
+                            + " before " + to_string(end) + " in the trace");
+
+    const double mean = _intensity_source->get_sum(_signal_property, end - day, end) / day;
+    // Prefix sums leave rounding noise in the mean, which would block backfilling under a flat signal.
+    return mean + 1e-9 * fabs(mean);
 }
 
 bool Greenfilling::should_allow_backfilling() const
 {
+    if (_uses_past_day_mean)
+        return _intensity <= _past_day_mean;
+
     if (!_ema_initialized)
         return true;
 
     return _intensity <= _ema;
+}
+
+bool Greenfilling::can_backfill(const Job * job, bool allow_backfilling) const
+{
+    // The scheduler plans by walltime plus the RJMS delay. The exemption reads the requested walltime.
+    const double requested_walltime = static_cast<double>(job->walltime) - _rjms_delay;
+    return allow_backfilling || !job->deferrable || requested_walltime <= _exempt_walltime;
+}
+
+// The end of a dirty period is not an event, so blocked jobs would wait for the next arrival or completion.
+void Greenfilling::request_wake_up_at_next_trace_step(double date)
+{
+    const double next_step = start_of_trace_step(date) + _trace_step;
+    if (next_step > _requested_wake_up)
+    {
+        _decision->add_call_me_later(next_step, date);
+        _requested_wake_up = next_step;
+    }
 }
 
 void Greenfilling::make_decisions(double date,
@@ -135,16 +218,23 @@ void Greenfilling::make_decisions(double date,
     // Determine whether backfilling is allowed based on intensity
     bool allow_backfilling = should_allow_backfilling();
 
+    // The jobs blocked so far get their chance when the intensity falls to the past day's mean
+    const bool backfilling_resumed = _uses_past_day_mean && allow_backfilling && !_backfilling_was_allowed;
+    _backfilling_was_allowed = allow_backfilling;
+
     if (_greenfilling_debug)
     {
         LOG_F(INFO, "Greenfilling decision at date=%g: allow_backfilling=%d (signal=%s)",
               date, (int)allow_backfilling, _signal_name.c_str());
-        LOG_F(INFO, "  intensity=%g, ema=%g, initialized=%d", _intensity, _ema, (int)_ema_initialized);
+        if (_uses_past_day_mean)
+            LOG_F(INFO, "  intensity=%g, past_day_mean=%g", _intensity, _past_day_mean);
+        else
+            LOG_F(INFO, "  intensity=%g, ema=%g, initialized=%d", _intensity, _ema, (int)_ema_initialized);
     }
 
     // If no resources have been released, try to backfill newly-queued jobs
-    // (if allowed). Non-deferrable jobs backfill as under EASY, whatever the intensity.
-    if (_jobs_ended_recently.empty())
+    // (if allowed). Non-deferrable and exempt jobs backfill as under EASY, whatever the intensity.
+    if (_jobs_ended_recently.empty() && !backfilling_resumed)
     {
         int nb_available_machines = _schedule.begin()->available_machines.size();
 
@@ -153,7 +243,7 @@ void Greenfilling::make_decisions(double date,
             const string & new_job_id = recently_queued_jobs[i];
             const Job * new_job = (*_workload)[new_job_id];
 
-            if ((allow_backfilling || !new_job->deferrable) &&
+            if (can_backfill(new_job, allow_backfilling) &&
                 _queue->contains_job(new_job) &&
                 new_job != priority_job_after &&
                 new_job->nb_requested_resources <= nb_available_machines)
@@ -172,7 +262,7 @@ void Greenfilling::make_decisions(double date,
     }
     else
     {
-        // Some resources have been released; traverse the whole queue.
+        // Some resources have been released, or backfilling resumed; traverse the whole queue.
         auto job_it = _queue->begin();
         int nb_available_machines = _schedule.begin()->available_machines.size();
 
@@ -196,7 +286,7 @@ void Greenfilling::make_decisions(double date,
                 else
                     ++job_it;
             }
-            else if (allow_backfilling || !job->deferrable) // Non-priority job: only if backfilling allowed
+            else if (can_backfill(job, allow_backfilling)) // Non-priority job: only if backfilling allowed
             {
                 Schedule::JobAlloc alloc = _schedule.add_job_first_fit(job, _selector);
 
@@ -217,4 +307,7 @@ void Greenfilling::make_decisions(double date,
             }
         }
     }
+
+    if (_uses_past_day_mean && !allow_backfilling && !_queue->is_empty())
+        request_wake_up_at_next_trace_step(date);
 }
