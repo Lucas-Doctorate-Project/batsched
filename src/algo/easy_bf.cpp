@@ -92,7 +92,8 @@ void EasyBackfilling::make_decisions(double date,
             // that's why we check whether the queue contains the job.
             if (_queue->contains_job(new_job) &&
                 new_job != priority_job_after &&
-                new_job->nb_requested_resources <= nb_available_machines)
+                new_job->nb_requested_resources <= nb_available_machines &&
+                can_backfill(new_job))
             {
                 Schedule::JobAlloc alloc = _schedule.add_job_first_fit(new_job, _selector);
                 if ( alloc.started_in_first_slice)
@@ -133,6 +134,8 @@ void EasyBackfilling::make_decisions(double date,
                 else
                     ++job_it;
             }
+            else if (!can_backfill(job)) // The subclass keeps it waiting
+                ++job_it;
             else // The job is not priority
             {
                 Schedule::JobAlloc alloc = _schedule.add_job_first_fit(job, _selector);
