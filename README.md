@@ -37,6 +37,27 @@ Here is a quick (and probably outdated) list:
 [loguru]: https://github.com/emilk/loguru
 [Nix]: https://nixos.org/nix/
 
+## Joint carbon and water signal
+
+The environmental policies decide by the `signal` option: `carbon`, `water` or `joint`. With `joint`, `cats`, `green_window_scheduling` and `greenfilling` decide by a weighted mean of both intensities:
+
+```text
+joint_intensity = w * carbon_intensity + (1 - w) * water_intensity
+w               = alpha * water_sigma / (alpha * water_sigma + (1 - alpha) * carbon_sigma)
+```
+
+`alpha` in [0, 1] is the weight of carbon once each intensity is divided by its own standard deviation. At 0 and 1 the signal is plain water or carbon, and the deviations are not needed. For example, with CATS:
+
+```json
+{"history_file": "history.csv", "max_delay_seconds": 21600, "signal": "joint", "alpha": 0.5, "carbon_sigma": 30.0, "water_sigma": 0.2}
+```
+
+- Take `carbon_sigma` and `water_sigma` from data that is available before the run, such as the hourly means of the 28 days before it. The scheduler never computes them from the trace, which holds the future.
+- The trace needs `carbon_intensity` and `water_intensity` in the same zone, on the same regular grid.
+- The joint signal only drives the decisions and has no physical unit. Batsim still accounts carbon and water separately.
+- `delay_price` is in the unit of the joint signal, so take it as a multiple of the standard deviation of the joint signal.
+- `alpha` has nothing to do with the `smoothing_factor` of `greenfilling`.
+
 ## CATS-based admission with EASY
 
 The `cats` variant scores a job once at submission using its requested walltime. It searches starts spaced by one trace step from arrival, including arrival and the maximum delay. Its forecast repeats the last 24 hours of completed intensity samples. It selects the earliest minimum integrated intensity and wakes EASY when the job becomes eligible. Before eligibility the job occupies no nodes and holds no reservation. Eligible jobs retain their original submission time for FCFS. Non-deferrable jobs enter EASY immediately.

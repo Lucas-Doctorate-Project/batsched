@@ -23,10 +23,9 @@ private:
     void sample_intensity(double date);
     bool should_allow_backfilling() const;
 
-    enum class Signal { Carbon, Water };
-
     std::unique_ptr<CSV_Parser> _intensity_source;
-    Signal _signal = Signal::Carbon;
+    std::string _signal_property;
+    std::string _signal_name;
 
     double _intensity = 0.0;
     double _ema = 0.0;

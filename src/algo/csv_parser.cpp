@@ -90,6 +90,40 @@ void CSV_Parser::parse_csv()
     build_integrals();
 }
 
+/** carbon_weight * carbon + (1 - carbon_weight) * water at each instant of the grid that both series share. */
+static map<double, double> mix_series(
+    const map<double, double> & carbon, const map<double, double> & water, double carbon_weight)
+{
+    if (carbon.size() != water.size())
+        throw invalid_argument("joint signal requires two regular series on the same grid");
+
+    map<double, double> joint;
+    auto w = water.begin();
+    for (const auto & c : carbon)
+    {
+        const bool aligned = c.first == w->first;
+        const bool valid = isfinite(c.second) && isfinite(w->second) && c.second >= 0 && w->second >= 0;
+        if (!aligned || !valid)
+            throw invalid_argument("joint signal requires aligned, finite, nonnegative intensities");
+        joint.emplace_hint(joint.end(), c.first, carbon_weight * c.second + (1 - carbon_weight) * w->second);
+        ++w;
+    }
+    return joint;
+}
+
+// The series are mixed before the integrals are built, so instantaneous values, window sums and
+// previous-day forecasts all read the same joint column.
+void CSV_Parser::add_joint_intensity(double carbon_weight)
+{
+    if (!(carbon_weight > 0 && carbon_weight < 1))
+        throw invalid_argument("joint signal has an unrepresentable interior weight");
+    if (!isfinite(get_sampling_period("carbon_intensity")))
+        throw invalid_argument("joint signal requires two regular series on the same grid");
+
+    _series["joint_intensity"] = mix_series(_series["carbon_intensity"], _series["water_intensity"], carbon_weight);
+    build_integrals();
+}
+
 void CSV_Parser::build_integrals()
 {
     _integrals.clear();

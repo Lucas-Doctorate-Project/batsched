@@ -57,7 +57,6 @@ private:
 
     static std::string get_required_string_option(rapidjson::Document *variant_options, const char *option_name);
     static std::string get_intensity_trace_option(rapidjson::Document *variant_options);
-    static std::string get_signal_property_option(rapidjson::Document *variant_options);
     static double get_required_positive_double_option(rapidjson::Document *variant_options, const char *option_name);
     static double get_optional_positive_double_option(
         rapidjson::Document *variant_options, const char *option_name, double default_value);
