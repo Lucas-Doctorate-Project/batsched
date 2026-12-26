@@ -20,6 +20,8 @@ This builds and runs the C++ green-window scenarios and the CSV integral oracle.
 
 With the experimental Batsim and Batsched binaries on PATH, run the CATS integration tests on the simulation host with `python3 test/test_cats.py -v` from the repository root. They cover historical forecasting, a stand-alone callback, zero delay, original-submission priority, the water and joint signals, and non-deferrable jobs under CATS, green window scheduling and Greenfilling.
 
+`python3 test/test_capacity_withholding.py -v` covers capacity withholding the same way: EASY with no withheld nodes, arrivals inside a dirty block and walltimes crossing one, a head wider than the cap, non-deferrable jobs, both forecasts, and the water and joint signals.
+
 ``` bash
 nix-shell ../release.nix -A integration_tests --command 'pytest'
 # or just pytest, but you must prepare your env...
