@@ -97,9 +97,22 @@ By default every block withholds the same number of nodes, even on a day when th
 
 `forecast` is `known_future` (default) or `previous_day`. The latter repeats the 24 hours of completed samples before midnight for both days, and needs the day before time zero in the trace. The trace step must divide 24 hours. The log records one `{"event":"capacity_blocks","issued":…,"withheld_nodes":…,"blocks":[[begin,end],…]}` record per plan, plus `"plan_ahead":false` when the option is off. With an adaptive option the event is `capacity_plan`, and `"targets":[…]` gives the nodes of each block.
 
+## Backfilling gate in Greenfilling
+
+The `greenfilling` variant (EASY-CB) is EASY that backfills only while the current intensity is at most a reference. The head of the queue always starts as under EASY. `backfill_reference` chooses the reference:
+
+- `moving_average` (default) updates `ema = smoothing_factor * intensity + (1 - smoothing_factor) * ema` at each scheduler event. Many events fall within one trace step, and each brings the average closer to the current value. In practice the gate tells whether the intensity last rose or fell.
+- `past_day_mean` takes the mean of the 24 hours of completed samples before the current trace step. The gate tells whether the intensity is high or low for the day. It uses no forecast and ignores `smoothing_factor`.
+
+```json
+{"intensity_trace": "carbon-with-history.csv", "intensity_zone": "AS0", "signal": "carbon", "backfill_reference": "past_day_mean"}
+```
+
+With `past_day_mean`, the scheduler wakes up at each trace step while the gate is closed and jobs wait, and it tries the whole queue once the gate opens. The trace needs a regular step dividing 24 hours and the day before time zero.
+
 ## Non-deferrable jobs
 
-A job with `"deferrable": false` in the workload is never delayed on purpose, but it can still wait for nodes held by another job, such as one that `green_window_scheduling` delays. `cats` admits it at arrival, `green_window_scheduling` starts it as soon as it fits, `greenfilling` backfills it even when the intensity is above its moving average, and `capacity_withholding` withholds no node while it waits. Jobs are deferrable by default. Batsim forwards the field to the scheduler with the rest of the job description.
+A job with `"deferrable": false` in the workload is never delayed on purpose, but it can still wait for nodes held by another job, such as one that `green_window_scheduling` delays. `cats` admits it at arrival, `green_window_scheduling` starts it as soon as it fits, `greenfilling` backfills it even when the intensity is above its reference, and `capacity_withholding` withholds no node while it waits. Jobs are deferrable by default. Batsim forwards the field to the scheduler with the rest of the job description.
 
 ## Delay price in green window scheduling
 
