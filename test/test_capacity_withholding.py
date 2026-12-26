@@ -26,7 +26,7 @@ def is_dirty(t, block):
 
 class CapacityWithholdingTest(unittest.TestCase):
     def run_schedule(self, specs, variant="capacity_withholding", options=None, extra=None):
-        """Start times by job. extra adds or replaces workload fields of a job, by name."""
+        """Start times by job. extra adds or replaces workload fields of a job, by name. self.plans gets the logged plans."""
         extra = extra or {}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -64,6 +64,9 @@ class CapacityWithholdingTest(unittest.TestCase):
                     if sched.poll() is None:
                         sched.kill()
                         sched.wait()
+            marker = '{"event":"capacity_'
+            self.plans = [json.loads(line[line.index(marker):]) for line in (root / "log").read_text().splitlines()
+                          if marker in line]
             with (root / "out_jobs.csv").open() as stream:
                 return {j["job_id"]: float(j["starting_time"]) for j in csv.DictReader(stream)}
 
@@ -88,6 +91,34 @@ class CapacityWithholdingTest(unittest.TestCase):
     def test_walltime_crossing_a_block_waits(self):
         # The job would end long before the block, but it plans by walltime.
         self.assertEqual(self.run_schedule([LONG, ("probe", 1, 7200, 100)]), {"long": 0, "probe": 25200})
+
+    def test_without_plan_ahead_a_job_runs_into_the_next_block(self):
+        # The same job waits for the block's end when the plan looks ahead (test above).
+        schedule = self.run_schedule([LONG, ("probe", 1, 7200, 100)], options={"plan_ahead": False})
+        self.assertEqual(schedule, {"long": 0, "probe": 1})
+        self.assertEqual(self.plans[0]["plan_ahead"], False)
+
+    def test_without_plan_ahead_the_block_in_progress_still_holds(self):
+        # "early" frees its node inside the block. "a", "b" and "c" arrive before, at and after its begin.
+        specs = [LONG, ("early", 0, 7200, 5000), ("a", 3599, 900, 100), ("b", 3600, 900, 100), ("c", 7200, 900, 100)]
+        schedule = self.run_schedule(specs, options={"plan_ahead": False})
+        self.assertEqual(schedule, {"long": 0, "early": 0, "a": 25200, "b": 25300, "c": 25400})
+
+    def test_without_plan_ahead_a_wide_head_and_a_non_deferrable_job_start(self):
+        options = {"plan_ahead": False}
+        self.assertEqual(self.run_schedule([("wide", 7200, 70000, 100)], options=options,
+                                           extra={"wide": {"res": 2}}), {"wide": 7200})
+        schedule = self.run_schedule([LONG, ("probe", 7200, 900, 100)], options=options,
+                                     extra={"probe": {"deferrable": False}})
+        self.assertEqual(schedule["probe"], 7200)
+
+    def test_plan_ahead_is_the_default(self):
+        specs = [LONG, ("a", 1, 7200, 100), ("b", 7200, 900, 100), ("c", 30000, 70000, 100)]
+        default = self.run_schedule(specs)
+        plans = self.plans
+        self.assertEqual(self.run_schedule(specs, options={"plan_ahead": True}), default)
+        self.assertEqual(self.plans, plans)
+        self.assertNotIn("plan_ahead", plans[0])
 
     def test_head_wider_than_the_cap_does_not_starve(self):
         # Two nodes for longer than the 18 clean hours of a day: under a one-node cap it never fits.

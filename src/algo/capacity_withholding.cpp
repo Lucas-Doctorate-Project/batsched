@@ -39,6 +39,15 @@ double dirty_fraction_option(const rapidjson::Document &options)
     return value.GetDouble();
 }
 
+bool plan_ahead_option(const rapidjson::Document &options)
+{
+    if (!options.HasMember("plan_ahead"))
+        return true;
+    if (!options["plan_ahead"].IsBool())
+        throw std::invalid_argument("capacity_withholding requires a boolean plan_ahead");
+    return options["plan_ahead"].GetBool();
+}
+
 double start_of_day(double date)
 {
     return std::floor(date / day) * day;
@@ -76,6 +85,7 @@ CapacityWithholding::CapacityWithholding(Workload *workload, SchedulingDecision 
     , _previous_day(uses_previous_day(*options, false))
     , _withheld_nodes(withheld_nodes_option(*options))
     , _dirty_fraction(dirty_fraction_option(*options))
+    , _plan_ahead(plan_ahead_option(*options))
     , _step(_trace.get_sampling_period(_property))
     , _issued(std::numeric_limits<double>::quiet_NaN())
 {
@@ -211,12 +221,13 @@ std::string CapacityWithholding::format_blocks_json() const
 
 void CapacityWithholding::log_plan() const
 {
-    LOG_F(INFO, R"({"event":"capacity_blocks","issued":%.17g,"withheld_nodes":%d,"blocks":%s})", _issued,
-        _withheld_nodes, format_blocks_json().c_str());
+    const char *mode = _plan_ahead ? "" : R"(,"plan_ahead":false)";
+    LOG_F(INFO, R"({"event":"capacity_blocks","issued":%.17g,"withheld_nodes":%d,"blocks":%s%s})", _issued,
+        _withheld_nodes, format_blocks_json().c_str(), mode);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Inside EASY, right after it moved the schedule's present: fake jobs fill the withheld nodes of the blocks ahead.
+// Inside EASY, right after it moved the schedule's present: fake jobs fill the withheld nodes of the blocks in force.
 
 void CapacityWithholding::on_schedule_present_updated(double date)
 {
@@ -227,11 +238,18 @@ void CapacityWithholding::on_schedule_present_updated(double date)
         return;
     for (const auto &block : _blocks)
     {
-        if (block.end <= date)
+        if (!is_withheld_at(block, date))
             continue;
         withhold(Rational(std::max(block.begin, date)), Rational(block.end), nodes);
         request_wake_up_at_block_end(block.end, date);
     }
+}
+
+/** Every block ahead counts, so that walltimes plan around it, or only the one in progress without plan_ahead. */
+bool CapacityWithholding::is_withheld_at(const Block &block, double date) const
+{
+    const bool in_progress = block.begin <= date;
+    return block.end > date && (in_progress || _plan_ahead);
 }
 
 /** r_eff for this event. Fewer withheld nodes than at the last event return capacity to the waiting jobs. */
