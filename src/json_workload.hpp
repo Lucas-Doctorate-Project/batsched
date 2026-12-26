@@ -16,6 +16,8 @@ struct Job
     int nb_requested_resources;
     Rational walltime;
     bool has_walltime = true;
+    // false: never delayed on purpose by an environmental policy, but it can still wait for nodes held by another job
+    bool deferrable = true;
     double submission_time = 0;
     double completion_time = -1;
     mutable std::map<Rational, JobAlloc*> allocations;

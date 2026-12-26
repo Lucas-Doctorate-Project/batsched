@@ -137,6 +137,12 @@ Job *Workload::job_from_json_object(const Value &object)
     if (j->walltime == -1)
         j->has_walltime = false;
 
+    if (object.HasMember("deferrable"))
+    {
+        PPK_ASSERT_ERROR(object["deferrable"].IsBool(), "Invalid json object: 'deferrable' member is not a boolean");
+        j->deferrable = object["deferrable"].GetBool();
+    }
+
     return j;
 }
 
