@@ -75,7 +75,7 @@ static void logs_the_priced_score()
 // start before 100, so the backlog is 4 x 10 node-seconds over 4 machines,
 // 10 s. The head's delay of 10/3600 h then costs delay_price x (10 + 10) x
 // 10/3600 instead of delay_price x 10 x 10/3600.
-static const std::string QUEUE_DELAY_PRICE = R"({"delay_price": 3500, "price_queue_delay": true})";
+static const std::string QUEUE_DELAY_PRICE = R"({"delay_price": 3500, "include_queue_delay": true})";
 
 static void queue_a_blocked_job_behind_the_head(GreenWindowScenario &scenario)
 {
@@ -126,7 +126,7 @@ static void charges_a_job_that_only_fits_without_the_ones_ahead()
 }
 
 // A queued job that fits beside the head starts whatever the head does, so it
-// adds nothing and the head waits as without price_queue_delay.
+// adds nothing and the head waits as without include_queue_delay.
 static void leaves_out_queued_jobs_that_start_beside_the_head()
 {
     GreenWindowScenario scenario(4, { 100, 90 }, 10, 0, "backfill", QUEUE_DELAY_PRICE);
@@ -154,7 +154,7 @@ static void leaves_out_displaced_jobs()
 
 static void logs_the_score_with_the_queue_backlog()
 {
-    GreenWindowScenario scenario(4, { 100 }, 10, 0, "backfill", R"({"delay_price": 1000, "price_queue_delay": true})");
+    GreenWindowScenario scenario(4, { 100 }, 10, 0, "backfill", R"({"delay_price": 1000, "include_queue_delay": true})");
     queue_a_blocked_job_behind_the_head(scenario);
     GreenWindowSchedulingTestAccess::enable_debug_log(*scenario.scheduler);
 

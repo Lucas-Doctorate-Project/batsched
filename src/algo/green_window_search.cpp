@@ -14,7 +14,7 @@ GreenWindowScheduling::WindowCandidate GreenWindowScheduling::find_best_window(c
 {
     _intensity->issue_at(static_cast<double>(date));
     const Rational t0 = _displacement_origins.emplace(job, date).first->second;
-    _queue_backlog_seconds = _prices_queue_delay ? compute_queue_backlog_seconds(job, date) : 0.0;
+    _queue_backlog_seconds = _includes_queue_delay ? compute_queue_backlog_seconds(job, date) : 0.0;
     // The current runnable date remains a candidate off-grid and at an expired deadline.
     // b46671e renewed the horizon here, allowing successive searches to drift.
     WindowCandidate now;
@@ -137,7 +137,7 @@ double GreenWindowScheduling::compute_window_score(const Job *job, Rational t0, 
 // running the job at an intensity delay_price higher. Like the delay of the
 // area-weighted response time, the price grows with nodes x walltime.
 //
-// With price_queue_delay, it also prices the wait the hold passes on to the
+// With include_queue_delay, it also prices the wait the hold passes on to the
 // queue. The held nodes idle while jobs wait for capacity, so on a full machine
 // each of those jobs waits about nodes x delay / machine nodes longer. Over a
 // backlog of B node-seconds the area-weighted wait then grows by

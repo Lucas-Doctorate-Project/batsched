@@ -132,9 +132,9 @@ private:
     // Set by the delay_price option: score with compute_priced_window_score instead of charging the hole's idle.
     bool _prices_delay = false;
     double _delay_price = 0.0;
-    // Set by the price_queue_delay option: also price the wait a hold passes on to the queue.
-    bool _prices_queue_delay = false;
-    // The queue backlog seen by the current search (compute_queue_backlog_seconds), 0 without price_queue_delay.
+    // Set by the include_queue_delay option: also price the wait a hold passes on to the queue.
+    bool _includes_queue_delay = false;
+    // The queue backlog seen by the current search (compute_queue_backlog_seconds), 0 without include_queue_delay.
     double _queue_backlog_seconds = 0.0;
 
     HeadsBehindDisplacement _heads_behind_displacement = HeadsBehindDisplacement::Backfill;
