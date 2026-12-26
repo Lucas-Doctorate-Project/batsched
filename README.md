@@ -105,8 +105,10 @@ The `greenfilling` variant (EASY-CB) is EASY that backfills only while the curre
 - `past_day_mean` takes the mean of the 24 hours of completed samples before the current trace step. The gate tells whether the intensity is high or low for the day. It uses no forecast and ignores `smoothing_factor`.
 
 ```json
-{"intensity_trace": "carbon-with-history.csv", "intensity_zone": "AS0", "signal": "carbon", "backfill_reference": "past_day_mean"}
+{"intensity_trace": "carbon-with-history.csv", "intensity_zone": "AS0", "signal": "carbon", "backfill_reference": "past_day_mean", "exempt_walltime_seconds": 3600}
 ```
+
+`exempt_walltime_seconds` lets short jobs through. A job that requests at most that walltime backfills even with the gate closed, under either reference. The default 0 exempts none.
 
 With `past_day_mean`, the scheduler wakes up at each trace step while the gate is closed and jobs wait, and it tries the whole queue once the gate opens. The trace needs a regular step dividing 24 hours and the day before time zero.
 

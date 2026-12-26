@@ -38,6 +38,16 @@ double smoothing_factor_option(const rapidjson::Document &options)
     return options.HasMember("smoothing_factor") ? options["smoothing_factor"].GetDouble() : 0.3;
 }
 
+double exempt_walltime_option(const rapidjson::Document &options)
+{
+    if (!options.HasMember("exempt_walltime_seconds"))
+        return 0;
+    const auto &value = options["exempt_walltime_seconds"];
+    if (!value.IsNumber() || !std::isfinite(value.GetDouble()) || value.GetDouble() < 0)
+        throw std::invalid_argument("greenfilling: exempt_walltime_seconds must be finite and nonnegative");
+    return value.GetDouble();
+}
+
 bool debug_option(const rapidjson::Document &options)
 {
     return options.HasMember("greenfilling_debug") && options["greenfilling_debug"].GetBool();
@@ -57,6 +67,7 @@ Greenfilling::Greenfilling(Workload *workload, SchedulingDecision *decision, Que
     , _property(select_decision_signal(*options, _trace, true))
     , _uses_past_day_mean(past_day_mean_option(*options))
     , _smoothing_factor(smoothing_factor_option(*options))
+    , _exempt_walltime(exempt_walltime_option(*options))
     , _step(_trace.get_sampling_period(_property))
     , _greenfilling_debug(debug_option(*options))
     , _reference(std::numeric_limits<double>::quiet_NaN())
@@ -153,7 +164,13 @@ double Greenfilling::start_of_trace_step(double date) const
 
 bool Greenfilling::can_backfill(const Job *job) const
 {
-    return _gate_open || !job->deferrable;
+    return _gate_open || !job->deferrable || is_exempt(job);
+}
+
+/** The plan adds the RJMS delay to each walltime. The exemption reads the walltime that the user requested. */
+bool Greenfilling::is_exempt(const Job *job) const
+{
+    return static_cast<double>(job->walltime) - _rjms_delay <= _exempt_walltime;
 }
 
 /** The moving average keeps the original rule, in which blocked jobs wait for the next completion. */

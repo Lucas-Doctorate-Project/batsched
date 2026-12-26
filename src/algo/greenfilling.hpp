@@ -7,7 +7,7 @@
 
 /**
  * EASY-CB: EASY that backfills only while the intensity is low. The head of the queue starts as under EASY, and so do
- * the jobs that are not deferrable.
+ * the jobs that are not deferrable or request at most exempt_walltime_seconds.
  *
  * At each event the gate opens if the current intensity is at most a reference. EASY then runs and asks can_backfill
  * about each job behind the head. The reference is a moving average over the events (default) or the mean of the last
@@ -39,6 +39,9 @@ private:
     double compute_past_day_mean(double date) const;
     double start_of_trace_step(double date) const;
 
+    // While EASY runs
+    bool is_exempt(const Job *job) const;
+
     // After EASY ran
     bool is_gate_keeping_jobs_waiting() const;
     void request_wake_up_at_next_trace_step(double date);
@@ -50,6 +53,7 @@ private:
     std::string _property;
     bool _uses_past_day_mean;
     double _smoothing_factor;
+    double _exempt_walltime;
     double _step;
     bool _greenfilling_debug;
 

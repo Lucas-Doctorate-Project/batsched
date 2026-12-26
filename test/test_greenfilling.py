@@ -86,7 +86,8 @@ class GreenfillingTest(unittest.TestCase):
     def test_moving_average_is_the_default(self):
         for intensity in (falling_but_dirty, rising_but_clean):
             with self.subTest(intensity=intensity.__name__):
-                explicit = self.run_schedule(WAITING_HEAD, {"backfill_reference": "moving_average"}, intensity)
+                explicit = self.run_schedule(WAITING_HEAD, {"backfill_reference": "moving_average",
+                                                            "exempt_walltime_seconds": 0}, intensity)
                 self.assertEqual(self.run_schedule(WAITING_HEAD, intensity=intensity), explicit)
 
     def test_moving_average_follows_the_last_change_and_never_wakes_up(self):
@@ -156,6 +157,21 @@ class GreenfillingTest(unittest.TestCase):
                 starts = self.run_schedule(WAITING_HEAD, {**PAST_DAY, "signal": signal}, water=rising_but_clean)
                 self.assertEqual(starts["small"], start)
 
+    # Jobs that pass whatever the intensity
+
+    def test_exemption_reads_the_requested_walltime(self):
+        for walltime, start in ((3600, 7300), (3601, 10800)):
+            with self.subTest(walltime=walltime):
+                starts = self.run_schedule([LONG, HEAD, ("small", 7300, walltime, 100)],
+                                           {**PAST_DAY, "exempt_walltime_seconds": 3600})
+                self.assertEqual(starts["small"], start)
+
+    def test_exemption_also_applies_to_the_moving_average(self):
+        for exempt, start in ((899, AFTER_HEAD), (900, 7300)):
+            with self.subTest(exempt=exempt):
+                starts = self.run_schedule(WAITING_HEAD, {"exempt_walltime_seconds": exempt}, rising_but_clean)
+                self.assertEqual(starts["small"], start)
+
     def test_non_deferrable_job_backfills_in_a_dirty_period(self):
         starts = self.run_schedule(WAITING_HEAD, PAST_DAY, extra={"small": {"deferrable": False}})
         self.assertEqual(starts["small"], 7300)
@@ -168,7 +184,8 @@ class GreenfillingTest(unittest.TestCase):
         self.run_schedule(WAITING_HEAD, trace_begin=0)  # the moving average does not
 
     def test_invalid_options_are_refused(self):
-        for options in ({"backfill_reference": "daily_mean"}, {"backfill_reference": 1}):
+        for options in ({"backfill_reference": "daily_mean"}, {"backfill_reference": 1},
+                        {"exempt_walltime_seconds": -1}, {"exempt_walltime_seconds": "3600"}):
             with self.subTest(options=options), self.assertRaisesRegex(SchedulerFailed, next(iter(options))):
                 self.run_schedule(WAITING_HEAD, options)
 
