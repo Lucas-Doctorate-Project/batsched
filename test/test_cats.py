@@ -79,25 +79,36 @@ class CatsAdmissionTest(unittest.TestCase):
                     self.assertEqual(self.run_schedule(specs, variant=variant, forecast=forecast, signal="water"),
                                      {"alone": expected})
 
-    def test_joint_signal_chooses_water_low_for_both_window_scores_and_admission(self):
-        for variant, price, start in [("cats", {}, 5401), ("green_window_scheduling", {}, 5400),
-                                      ("green_window_scheduling", {"delay_price": 1, "include_queue_delay": True}, 5400)]:
-            with self.subTest(variant=variant, price=price):
-                options = dict(alpha=.5, carbon_sigma=4, water_sigma=1, **price)
-                schedule = self.run_schedule([("job", 1, 900, 100)], variant=variant, forecast="known_future",
-                                             signal="joint", options=options)
-                self.assertEqual(schedule["job"], start)
+    def start_with_joint_signal(self, variant, **options):
+        """Start of a job alone, arriving at 1. Water weighs 4 times as much as carbon, so its clean hours win."""
+        schedule = self.run_schedule([("alone", 1, 900, 100)], variant=variant, forecast="known_future", signal="joint",
+                                     options=dict(alpha=.5, carbon_sigma=4, water_sigma=1, **options))
+        return schedule["alone"]
 
-    def test_joint_greenfilling_uses_both_series_for_backfill(self):
-        # Water drops at 5400 after carbon rose at 1800. The waiting head
-        # needs both hosts. Only a sufficiently large water weight admits small.
+    def test_joint_signal_chooses_the_cats_admission(self):
+        self.assertEqual(self.start_with_joint_signal("cats"), 5401)
+
+    def test_joint_signal_chooses_the_green_window(self):
+        self.assertEqual(self.start_with_joint_signal("green_window_scheduling"), 5400)
+
+    def test_joint_signal_chooses_the_green_window_with_a_delay_price(self):
+        start = self.start_with_joint_signal("green_window_scheduling", delay_price=1, include_queue_delay=True)
+        self.assertEqual(start, 5400)
+
+    def backfill_with_joint_signal(self, alpha):
+        """Start of a small job that arrives at 5500, behind a head that waits for the whole machine until 7200.
+        Carbon is dirty since 1800 and water is clean since 5400, so alpha decides whether Greenfilling backfills."""
         specs = [("long", 0, 7200, 7200), ("head", 1900, 900, 100), ("small", 5500, 900, 100)]
-        extra = {"long": {"res": 1}, "small": {"res": 1}}
-        for alpha, expected in [(.25, 5500), (.75, 7300)]:
-            with self.subTest(alpha=alpha):
-                schedule = self.run_schedule(specs, variant="greenfilling", signal="joint", extra=extra,
-                                             options=dict(alpha=alpha, carbon_sigma=1, water_sigma=1))
-                self.assertEqual(schedule["small"], expected)
+        schedule = self.run_schedule(specs, variant="greenfilling", signal="joint",
+                                     extra={"long": {"res": 1}, "small": {"res": 1}},
+                                     options=dict(alpha=alpha, carbon_sigma=1, water_sigma=1))
+        return schedule["small"]
+
+    def test_joint_signal_backfills_in_clean_water_when_water_weighs_more(self):
+        self.assertEqual(self.backfill_with_joint_signal(alpha=.25), 5500)
+
+    def test_joint_signal_blocks_backfill_in_dirty_carbon_when_carbon_weighs_more(self):
+        self.assertEqual(self.backfill_with_joint_signal(alpha=.75), 7300)
 
     def test_zero_budget(self):
         self.assertEqual(self.run_schedule([("alone", 1, 900, 100)], budget=0), {"alone": 1})
