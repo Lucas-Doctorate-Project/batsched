@@ -12,6 +12,7 @@
 namespace
 {
 constexpr double day = 86400;
+constexpr double contrast_horizon = 6 * 3600;
 
 std::string required_string(const rapidjson::Document &options, const char *name)
 {
@@ -48,6 +49,17 @@ bool plan_ahead_option(const rapidjson::Document &options)
     return options["plan_ahead"].GetBool();
 }
 
+/** min_dirty_premium or block_contrast_sigma, or -1 when it is absent. */
+double adaptive_option(const rapidjson::Document &options, const char *name)
+{
+    if (!options.HasMember(name))
+        return -1;
+    const auto &value = options[name];
+    if (!value.IsNumber() || !std::isfinite(value.GetDouble()) || value.GetDouble() < 0)
+        throw std::invalid_argument(std::string("capacity_withholding requires a finite nonnegative ") + name);
+    return value.GetDouble();
+}
+
 double start_of_day(double date)
 {
     return std::floor(date / day) * day;
@@ -65,6 +77,21 @@ std::vector<bool> find_dirty_slots(const std::vector<double> &forecast, double d
     for (long i = 0; i < nb_dirty; ++i)
         dirty[order[i]] = true;
     return dirty;
+}
+
+/** How far the mean of the dirty slots is above the mean of the day, as a fraction of the latter. */
+double compute_dirty_premium(const std::vector<double> &forecast, const std::vector<bool> &dirty)
+{
+    const long double day_sum = std::accumulate(forecast.begin(), forecast.end(), 0.0L);
+    const auto nb_dirty = std::count(dirty.begin(), dirty.end(), true);
+    if (day_sum <= 0 || nb_dirty == 0)
+        return 0;
+
+    long double dirty_sum = 0;
+    for (size_t slot = 0; slot < dirty.size(); ++slot)
+        if (dirty[slot])
+            dirty_sum += forecast[slot];
+    return std::max(0.0, double(dirty_sum * forecast.size() / (day_sum * nb_dirty) - 1));
 }
 
 /** The first clean slot after the dirty stretch that starts at first, or the end of the day. */
@@ -86,16 +113,37 @@ CapacityWithholding::CapacityWithholding(Workload *workload, SchedulingDecision 
     , _withheld_nodes(withheld_nodes_option(*options))
     , _dirty_fraction(dirty_fraction_option(*options))
     , _plan_ahead(plan_ahead_option(*options))
+    , _min_dirty_premium(adaptive_option(*options, "min_dirty_premium"))
+    , _block_contrast_sigma(adaptive_option(*options, "block_contrast_sigma"))
     , _step(_trace.get_sampling_period(_property))
     , _issued(std::numeric_limits<double>::quiet_NaN())
 {
     check_trace_grid();
+    check_adaptive_options();
 }
 
 void CapacityWithholding::check_trace_grid() const
 {
     if (!std::isfinite(_step) || _step <= 0 || std::fmod(day, _step) != 0)
         throw std::invalid_argument("capacity_withholding requires a regular " + _property + " grid dividing 24 hours");
+}
+
+void CapacityWithholding::check_adaptive_options() const
+{
+    if (gates_days() && scales_blocks())
+        throw std::invalid_argument("choose either min_dirty_premium or block_contrast_sigma");
+    if (scales_blocks() && std::fmod(contrast_horizon, _step) != 0)
+        throw std::invalid_argument("block_contrast_sigma requires a trace step dividing six hours");
+}
+
+bool CapacityWithholding::gates_days() const
+{
+    return _min_dirty_premium >= 0;
+}
+
+bool CapacityWithholding::scales_blocks() const
+{
+    return _block_contrast_sigma >= 0;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -165,13 +213,17 @@ bool CapacityWithholding::issue_plan_on_new_day(double date)
 void CapacityWithholding::plan_day(double day_begin)
 {
     const auto forecast = forecast_day(day_begin);
-    if (!forecast.empty())
-        return append_dirty_blocks(find_dirty_slots(forecast, _dirty_fraction), day_begin);
-
-    if (_previous_day || day_begin == _issued)
-        throw std::runtime_error(
-            "capacity_withholding: no " + _property + " forecast for the day at " + std::to_string(day_begin));
-    LOG_F(WARNING, "capacity_withholding: trace ends before %.17g, no plan for that day", day_begin);
+    if (forecast.empty())
+    {
+        if (_previous_day || day_begin == _issued)
+            throw std::runtime_error(
+                "capacity_withholding: no " + _property + " forecast for the day at " + std::to_string(day_begin));
+        LOG_F(WARNING, "capacity_withholding: trace ends before %.17g, no plan for that day", day_begin);
+        return;
+    }
+    const auto dirty = find_dirty_slots(forecast, _dirty_fraction);
+    if (is_day_worth_withholding(forecast, dirty))
+        append_dirty_blocks(forecast, dirty, day_begin);
 }
 
 /** One value per trace step of the day, or none if the trace does not cover it. The known future reads the day itself.
@@ -187,29 +239,80 @@ std::vector<double> CapacityWithholding::forecast_day(double day_begin) const
     return forecast;
 }
 
-/** Each stretch of contiguous dirty slots makes one block. */
-void CapacityWithholding::append_dirty_blocks(const std::vector<bool> &dirty, double day_begin)
+/** With min_dirty_premium, a day whose dirty slots barely stand out gets no block. */
+bool CapacityWithholding::is_day_worth_withholding(
+    const std::vector<double> &forecast, const std::vector<bool> &dirty) const
+{
+    return !gates_days() || compute_dirty_premium(forecast, dirty) >= _min_dirty_premium;
+}
+
+/** Each stretch of contiguous dirty slots makes one block, unless it asks for no node. */
+void CapacityWithholding::append_dirty_blocks(
+    const std::vector<double> &forecast, const std::vector<bool> &dirty, double day_begin)
 {
     for (size_t slot = 0; slot < dirty.size(); ++slot)
     {
         if (!dirty[slot])
             continue;
         const size_t stop = find_stretch_end(dirty, slot);
-        append_block(day_begin + slot * _step, day_begin + stop * _step);
+        const double block_end = day_begin + stop * _step;
+        const int nodes = compute_block_nodes(forecast, slot, stop, block_end);
+        if (nodes > 0)
+            append_block(day_begin + slot * _step, block_end, nodes);
         slot = stop; // clean, or the end of the day
     }
 }
 
-/** A block that starts where the last one ends, at midnight, extends it. */
-void CapacityWithholding::append_block(double begin, double end)
+/** A block that starts where the last one ends, at midnight, extends it if both ask for the same nodes. */
+void CapacityWithholding::append_block(double begin, double end, int nodes)
 {
-    if (!_blocks.empty() && _blocks.back().end == begin)
+    if (!_blocks.empty() && _blocks.back().end == begin && _blocks.back().nodes == nodes)
         _blocks.back().end = end;
     else
-        _blocks.push_back({ begin, end });
+        _blocks.push_back({ begin, end, nodes });
 }
 
-/** [[begin,end],...] in whole seconds, as the analysis reads it from the plan log. */
+/** withheld_nodes, or a share of it with block_contrast_sigma. The contrast is how much the forecast falls, on average,
+ * from the block to the six hours after it, when the withheld work tends to run. */
+int CapacityWithholding::compute_block_nodes(
+    const std::vector<double> &forecast, size_t first, size_t stop, double block_end) const
+{
+    if (!scales_blocks())
+        return _withheld_nodes;
+    const long double block_sum = std::accumulate(forecast.begin() + first, forecast.begin() + stop, 0.0L);
+    const long double block_mean = block_sum / (stop - first);
+    return scale_nodes_by_contrast(block_mean - forecast_mean_after_block(forecast, stop, block_end));
+}
+
+/** The previous-day forecast goes on repeating the same 24 h past midnight. */
+long double CapacityWithholding::forecast_mean_after_block(
+    const std::vector<double> &forecast, size_t stop, double block_end) const
+{
+    if (!_previous_day && !_trace.covers(_property, block_end, block_end + contrast_horizon))
+        throw std::runtime_error("block_contrast_sigma needs six hours of known future after each block");
+    const size_t nb_steps = size_t(contrast_horizon / _step);
+    long double sum = 0;
+    for (size_t i = 0; i < nb_steps; ++i)
+        sum += _previous_day ? forecast[(stop + i) % forecast.size()]
+                             : _trace.get_value(block_end + i * _step, _property);
+    return sum / nb_steps;
+}
+
+/** No node without contrast, half of them at one standard deviation and all of them from two. A standard deviation of
+ * 0 asks for all the nodes at any contrast. */
+int CapacityWithholding::scale_nodes_by_contrast(double contrast) const
+{
+    if (contrast <= 0)
+        return 0;
+    if (_block_contrast_sigma == 0)
+        return _withheld_nodes;
+    return std::lround(_withheld_nodes * std::min(1.0, contrast / (2 * _block_contrast_sigma)));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The plan log: one JSON record per plan, which the analysis reads.
+
+/** [[begin,end],...] in whole seconds. */
 std::string CapacityWithholding::format_blocks_json() const
 {
     std::string json;
@@ -219,11 +322,24 @@ std::string CapacityWithholding::format_blocks_json() const
     return "[" + json + "]";
 }
 
+/** [nodes,...], in the order of the blocks. */
+std::string CapacityWithholding::format_block_nodes_json() const
+{
+    std::string json;
+    for (const auto &block : _blocks)
+        json += (json.empty() ? "" : ",") + std::to_string(block.nodes);
+    return "[" + json + "]";
+}
+
+/** An adaptive plan has its own event name and also lists the nodes of each block, as "targets". */
 void CapacityWithholding::log_plan() const
 {
+    const bool adaptive = gates_days() || scales_blocks();
+    const char *event = adaptive ? "capacity_plan" : "capacity_blocks";
+    const std::string targets = adaptive ? ",\"targets\":" + format_block_nodes_json() : "";
     const char *mode = _plan_ahead ? "" : R"(,"plan_ahead":false)";
-    LOG_F(INFO, R"({"event":"capacity_blocks","issued":%.17g,"withheld_nodes":%d,"blocks":%s%s})", _issued,
-        _withheld_nodes, format_blocks_json().c_str(), mode);
+    LOG_F(INFO, R"({"event":"%s","issued":%.17g,"withheld_nodes":%d,"blocks":%s%s%s})", event, _issued,
+        _withheld_nodes, format_blocks_json().c_str(), targets.c_str(), mode);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -240,7 +356,7 @@ void CapacityWithholding::on_schedule_present_updated(double date)
     {
         if (!is_withheld_at(block, date))
             continue;
-        withhold(Rational(std::max(block.begin, date)), Rational(block.end), nodes);
+        withhold(Rational(std::max(block.begin, date)), Rational(block.end), std::min(nodes, block.nodes));
         request_wake_up_at_block_end(block.end, date);
     }
 }

@@ -25,17 +25,19 @@ def is_dirty(t, block):
 
 
 class CapacityWithholdingTest(unittest.TestCase):
-    def run_schedule(self, specs, variant="capacity_withholding", options=None, extra=None):
-        """Start times by job. extra adds or replaces workload fields of a job, by name. self.plans gets the logged plans."""
+    def run_schedule(self, specs, variant="capacity_withholding", options=None, extra=None, intensity=None):
+        """Start times by job. extra adds or replaces workload fields of a job, by name. intensity(t) replaces the
+        carbon trace. self.plans gets the logged plans."""
         extra = extra or {}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             trace = root / "trace.csv"
             with trace.open("w") as out:
                 out.write("timestamp,zone,property,value\n")
-                for t in range(-DAY, 2 * DAY, 900):
+                for t in range(-DAY, 4 * DAY, 900):
                     carbon = is_dirty(t, OTHER_BLOCK if t < 0 else CARBON_BLOCK)
-                    out.write(f"{t},AS0,carbon_intensity,{100 if carbon else 10}\n")
+                    value = intensity(t) if intensity else (100 if carbon else 10)
+                    out.write(f"{t},AS0,carbon_intensity,{value}\n")
                     out.write(f"{t},AS0,water_intensity,{100 if is_dirty(t, OTHER_BLOCK) else 10}\n")
             setup = {"intensity_trace": str(trace), "intensity_zone": "AS0", "signal": "carbon",
                      "withheld_nodes": 1, **(options or {})}
@@ -151,6 +153,68 @@ class CapacityWithholdingTest(unittest.TestCase):
                  ("z", 87000, 900, 100)]
         schedule = self.run_schedule(specs, options={"forecast": "previous_day"})
         self.assertEqual(schedule["head"], 111600)
+
+    def test_gate_equality_and_empty_reissue(self):
+        def trace(t):
+            return 5 if t < 21600 else 1
+
+        self.run_schedule([("a", 0, 60, 10), ("b", DAY + 1, 60, 10)],
+                          options={"min_dirty_premium": 1.5}, intensity=trace)
+        self.assertEqual(self.plans[0]["blocks"], [[0, 21600]])
+        self.assertEqual(self.plans[1]["blocks"], [])
+        self.assertEqual(self.plans[1]["targets"], [])
+
+    def test_closed_today_but_walltime_overlaps_tomorrow(self):
+        starts = self.run_schedule([("long", 0, 200000, 150000), ("p", DAY - 100, 500, 10)], options={"min_dirty_premium": 0.5},
+                                   intensity=lambda t: 5 if DAY <= t < DAY + 21600 else 1)
+        self.assertEqual(self.plans[0]["blocks"], [[DAY, DAY + 21600]])
+        self.assertEqual(starts["p"], DAY + 21600)
+
+    def test_previous_day_repeats_and_releases_a_pending_reservation(self):
+        starts = self.run_schedule([LONG, ("p", DAY - 100, 500, 10), ("wake", DAY + 1, 60, 10)],
+                                   options={"min_dirty_premium": 0.5, "forecast": "previous_day"},
+                                   intensity=lambda t: 5 if -DAY <= t < -DAY + 21600 else 1)
+        self.assertEqual(self.plans[0]["blocks"], [[0, 21600], [DAY, DAY + 21600]])
+        self.assertEqual(self.plans[1]["blocks"], [])
+        self.assertEqual(starts["p"], DAY + 1)
+
+    def test_block_targets_change_at_midnight(self):
+        def trace(t):
+            if DAY - 21600 <= t < DAY:
+                return 10
+            return 6 if DAY <= t < DAY + 21600 else 2
+
+        options = {"block_contrast_sigma": 5, "withheld_nodes": 10}
+        self.run_schedule([("p", 0, 60, 10)], options=options, intensity=trace)
+        self.assertEqual(self.plans[0]["blocks"], [[DAY - 21600, DAY + 21600]])
+        self.assertEqual(self.plans[0]["targets"], [4])
+        self.run_schedule([("p", 0, 60, 10)], options=options,
+                          intensity=lambda t: 12 if DAY - 21600 <= t < DAY else trace(t))
+        self.assertEqual(self.plans[0]["blocks"], [[DAY - 21600, DAY], [DAY, DAY + 21600]])
+        self.assertEqual(self.plans[0]["targets"], [6, 4])
+
+    def test_block_uses_frozen_past_even_at_second_midnight(self):
+        self.run_schedule([("p", 0, 60, 10)], options={"block_contrast_sigma": 0, "forecast": "previous_day"},
+                          intensity=lambda t: 10 if t >= -21600 else 1)
+        self.assertEqual(self.plans[0]["targets"], [1, 1])
+        self.assertEqual(self.plans[0]["blocks"], [[DAY - 21600, DAY], [2 * DAY - 21600, 2 * DAY]])
+
+    def test_adaptive_guards_and_disabled_output(self):
+        specs = [LONG, ("p", 7200, 900, 100)]
+        expected = self.run_schedule(specs)
+        self.assertEqual(self.plans[0]["event"], "capacity_blocks")
+        for options in ({"min_dirty_premium": 0}, {"block_contrast_sigma": 1}):
+            self.assertEqual(self.run_schedule(specs, options=options), expected)
+            starts = self.run_schedule(specs, options=options, extra={"p": {"deferrable": False}})
+            self.assertEqual(starts["p"], 7200)
+            wide = self.run_schedule([("wide", 7200, 70000, 100)], options=options, extra={"wide": {"res": 2}})
+            self.assertEqual(wide["wide"], 7200)
+
+    def test_flat_zero_day(self):
+        for options, targets in (({"min_dirty_premium": 0}, [1, 1]), ({"min_dirty_premium": 0.1}, []),
+                                 ({"block_contrast_sigma": 0}, [])):
+            self.run_schedule([("p", 0, 60, 10)], options=options, intensity=lambda t: 0)
+            self.assertEqual(self.plans[0]["targets"], targets)
 
     def test_water_signal_reads_its_own_series(self):
         for signal, start in (("carbon", 25200), ("water", 7200)):

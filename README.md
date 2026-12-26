@@ -85,12 +85,17 @@ The `capacity_withholding` variant (EASY-CC) is EASY that keeps `withheld_nodes`
 
 With `"plan_ahead": false` (default `true`), only the block in progress is withheld. A job may then start before a block and run into it. No node idles ahead of a block because of a long walltime, but the withholding reaches `withheld_nodes` only as running jobs end. The blocks are the same.
 
+By default every block withholds the same number of nodes, even on a day when the intensity hardly changes. Two options adapt the plan to the forecast. Only one can be set, and both work with either value of `plan_ahead`:
+
+- `min_dirty_premium` skips whole days. A day has blocks only if the mean of its dirty slots is at least this fraction above the mean of the day. With 0.1, a day with a mean of 300 g/kWh needs dirty slots of 330 g/kWh or more on average.
+- `block_contrast_sigma` scales each block. The contrast is the mean of the block minus the mean of the six hours after it, when the withheld work tends to run. The block withholds `withheld_nodes * min(1, contrast / (2 * block_contrast_sigma))` nodes, and none if the contrast is not positive. Use the standard deviation of the signal, taken from data before the run. One deviation of contrast then withholds half of the nodes, and two or more withhold all of them. The trace step must divide six hours, and `known_future` needs six hours of trace after each block.
+
 - Running jobs and the reservation of the queue's head never move.
 - A head that needs more than the nodes left shrinks the withholding while it waits, so it never starves.
 - Nothing is withheld while a non-deferrable job waits.
 - With `withheld_nodes = 0` (default) the variant is EASY.
 
-`forecast` is `known_future` (default) or `previous_day`. The latter repeats the 24 hours of completed samples before midnight for both days, and needs the day before time zero in the trace. The trace step must divide 24 hours. The log records one `{"event":"capacity_blocks","issued":…,"withheld_nodes":…,"blocks":[[begin,end],…]}` record per plan, plus `"plan_ahead":false` when the option is off.
+`forecast` is `known_future` (default) or `previous_day`. The latter repeats the 24 hours of completed samples before midnight for both days, and needs the day before time zero in the trace. The trace step must divide 24 hours. The log records one `{"event":"capacity_blocks","issued":…,"withheld_nodes":…,"blocks":[[begin,end],…]}` record per plan, plus `"plan_ahead":false` when the option is off. With an adaptive option the event is `capacity_plan`, and `"targets":[…]` gives the nodes of each block.
 
 ## Non-deferrable jobs
 
