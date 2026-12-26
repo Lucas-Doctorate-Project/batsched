@@ -54,6 +54,34 @@ The CSV uses the Batsim trace columns `timestamp,zone,property,value` and the se
 
 A job with `"deferrable": false` in the workload is never delayed on purpose, but it can still wait for nodes held by another job, such as one that `green_window_scheduling` delays. `cats` admits it at arrival, `green_window_scheduling` starts it as soon as it fits, and `greenfilling` backfills it even when the intensity is above its moving average. Jobs are deferrable by default. Batsim forwards the field to the scheduler with the rest of the job description.
 
+## Delay price in green window scheduling
+
+By default, `green_window_scheduling` scores a window by the job's energy in it plus the energy its nodes idle while they wait for it. That idle term is a hidden price on delay. Two options make the price explicit:
+
+- `delay_price` charges each hour that the job itself waits.
+- `include_queue_delay` also charges the wait that holding its nodes passes on to the queue. It needs `delay_price`.
+
+The window with the lowest score wins:
+
+```text
+score = nodes * (computing_watts - idle_watts) * (intensity summed over the window + delay_price * delayed * delay)
+
+delay    hours from the job's first possible start to the window
+delayed  walltime                      with delay_price alone
+         walltime + B / machine nodes  with include_queue_delay
+B        nodes * walltime, summed over the queued jobs that would not start now beside this job
+```
+
+**Example.** A 4-hour job can start now, at a mean intensity of 300 g/kWh, or in 2 hours, at 280 g/kWh. Waiting saves (300 - 280) * 4 = 80. With `{"delay_price": 5}` the delay costs 5 * 4 * 2 = 40, so the job waits. Now let 5000 node-hours be queued behind it on a 1000-node machine. With `{"delay_price": 5, "include_queue_delay": true}` the delay costs 5 * (4 + 5000 / 1000) * 2 = 90, so the job starts now.
+
+Notes on `delay_price`:
+
+- Its unit is the signal's own, per kWh and per hour of delay. The same number means different things for carbon and water, and in different countries. To compare runs, choose it as a multiple of the signal's standard deviation.
+- 0 scores the footprint alone. Without the option, the original score is kept.
+- `computing_watts` must be above `idle_watts`. Both scale the score, but neither changes the choice.
+
+Both terms are estimates. They use the requested walltime, which is often much longer than the run, and `B` only sees the jobs queued at the decision.
+
 ## Intensity information in the six-hour comparison
 
 Both `cats` and `green_window_scheduling` accept a `forecast` option. The default for `cats` is `previous_day`. The default for `green_window_scheduling` is `known_future`. Set either explicitly to cross the same policies with both information sources.
