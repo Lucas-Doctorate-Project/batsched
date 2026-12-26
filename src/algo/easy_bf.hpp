@@ -35,6 +35,8 @@ protected:
     virtual void on_schedule_present_updated(double date) { (void) date; }
     /** Whether every waiting job may backfill at this event, or only the ones that just arrived. */
     virtual bool must_traverse_whole_queue() const { return !_jobs_ended_recently.empty(); }
+    /** Whether this job, which is not the head of the queue, may start ahead of its turn. */
+    virtual bool can_backfill(const Job *job) const { (void) job; return true; }
 
     Schedule _schedule;
     bool _debug = false;
