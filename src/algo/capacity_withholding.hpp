@@ -17,6 +17,9 @@
  * Withholding. At each event, right after EASY moves the schedule's present, fake jobs take the withheld nodes in every
  * dirty block ahead. EASY plans by walltime around them, so it starts and backfills only what fits in the rest. The
  * fake jobs leave at the next event, to be placed again from the state at that event.
+ *
+ * Without plan_ahead (EASY-CC current), only the block in progress is withheld. A job may start before a block and run
+ * into it, so no node idles ahead of a block for the sake of a walltime.
  */
 class CapacityWithholding : public EasyBackfilling
 {
@@ -56,6 +59,7 @@ private:
     void log_plan() const;
 
     // Once EASY has moved the schedule's present
+    bool is_withheld_at(const Block &block, double date) const;
     int update_withheld_nodes();
     int compute_withheld_nodes() const;
     bool has_non_deferrable_job_waiting() const;
@@ -73,6 +77,7 @@ private:
     bool _previous_day;
     int _withheld_nodes;
     double _dirty_fraction;
+    bool _plan_ahead;
     double _step;
 
     // The plan in force, and the midnight it was issued for (NaN before the first)

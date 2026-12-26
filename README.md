@@ -83,12 +83,14 @@ The `capacity_withholding` variant (EASY-CC) is EASY that keeps `withheld_nodes`
 {"intensity_trace": "trace.csv", "intensity_zone": "AS0", "signal": "carbon", "withheld_nodes": 200, "dirty_fraction": 0.25}
 ```
 
+With `"plan_ahead": false` (default `true`), only the block in progress is withheld. A job may then start before a block and run into it. No node idles ahead of a block because of a long walltime, but the withholding reaches `withheld_nodes` only as running jobs end. The blocks are the same.
+
 - Running jobs and the reservation of the queue's head never move.
 - A head that needs more than the nodes left shrinks the withholding while it waits, so it never starves.
 - Nothing is withheld while a non-deferrable job waits.
 - With `withheld_nodes = 0` (default) the variant is EASY.
 
-`forecast` is `known_future` (default) or `previous_day`. The latter repeats the 24 hours of completed samples before midnight for both days, and needs the day before time zero in the trace. The trace step must divide 24 hours. The log records one `{"event":"capacity_blocks","issued":…,"withheld_nodes":…,"blocks":[[begin,end],…]}` record per plan.
+`forecast` is `known_future` (default) or `previous_day`. The latter repeats the 24 hours of completed samples before midnight for both days, and needs the day before time zero in the trace. The trace step must divide 24 hours. The log records one `{"event":"capacity_blocks","issued":…,"withheld_nodes":…,"blocks":[[begin,end],…]}` record per plan, plus `"plan_ahead":false` when the option is off.
 
 ## Non-deferrable jobs
 
