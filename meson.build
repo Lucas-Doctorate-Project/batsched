@@ -33,6 +33,7 @@ src = [
     'src/algo/crasher.hpp',
     'src/algo/csv_parser.cpp',
     'src/algo/csv_parser.hpp',
+    'src/algo/decision_signal.hpp',
     'src/algo/easy_bf.cpp',
     'src/algo/easy_bf_fast.cpp',
     'src/algo/easy_bf_fast.hpp',
@@ -146,3 +147,10 @@ csv_parser_tests = executable('test-csv-parser',
     include_directories: include_directories('src/algo')
 )
 test('csv-parser', csv_parser_tests, args: [join_paths(meson.current_build_dir(), 'csv-parser-test.csv')])
+
+joint_tests = executable('test-joint-signal',
+    'test/test_joint_signal.cpp', 'src/algo/csv_parser.cpp',
+    include_directories: include_directories('src/algo'),
+    dependencies: rapidjson_dep
+)
+test('joint-signal', joint_tests, args: [join_paths(meson.current_build_dir(), 'joint-signal-test.csv')])

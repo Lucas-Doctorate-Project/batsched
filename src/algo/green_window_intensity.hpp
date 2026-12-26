@@ -1,12 +1,18 @@
 #pragma once
 
 #include "csv_parser.hpp"
+#include <stdexcept>
 
 class GreenWindowIntensity
 {
 public:
     virtual ~GreenWindowIntensity() = default;
 
+    /** Add the column joint_intensity, with this weight on carbon. Sources without two series refuse it. */
+    virtual void add_joint_intensity(double)
+    {
+        throw std::logic_error("intensity source does not support joint signals");
+    }
     virtual void issue_at(double) {}
     /** Integrate a signal for scoring. Example: integral("carbon_intensity", 0, 3600). */
     virtual double integral(const std::string &property, double begin, double end) const = 0;
@@ -23,6 +29,7 @@ public:
     {
     }
 
+    void add_joint_intensity(double weight) override { _csv_parser.add_joint_intensity(weight); }
     void issue_at(double date) override { _issued = date; }
 
     /** Preserve the parser's integral semantics. Example: integral("water_intensity", 0, 3600). */

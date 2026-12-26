@@ -11,7 +11,7 @@ FIXTURES = Path(__file__).resolve().parent
 
 
 class CatsAdmissionTest(unittest.TestCase):
-    def run_schedule(self, specs, budget=21600, variant="cats", forecast=None, signal=None, extra=None):
+    def run_schedule(self, specs, budget=21600, variant="cats", forecast=None, signal=None, extra=None, options=None):
         """Start times by job. extra adds or replaces workload fields of a job, by name."""
         extra = extra or {}
         with tempfile.TemporaryDirectory() as directory:
@@ -25,7 +25,7 @@ class CatsAdmissionTest(unittest.TestCase):
                     # water is clean one hour after carbon yesterday, and at 5400-7200 instead of 0-1800
                     clean = t in (-79200, -78300) if t < 0 else 5400 <= t < 7200
                     out.write(f"{t},AS0,water_intensity,{10 if clean else 100}\n")
-            options = root / "cats.json"
+            config = root / "cats.json"
             setup = {"max_delay_seconds": budget, "history_file": str(trace)} if variant == "cats" else {
                 "planning_horizon_seconds": budget, "intensity_trace": str(trace),
                 "intensity_zone": "AS0", "signal": "carbon",
@@ -34,7 +34,7 @@ class CatsAdmissionTest(unittest.TestCase):
                 setup["forecast"] = forecast
             if signal is not None:
                 setup["signal"] = signal
-            options.write_text(json.dumps(setup))
+            config.write_text(json.dumps({**setup, **(options or {})}))
             workload = root / "workload.json"
             workload.write_text(json.dumps({
                 "nb_res": 2,
@@ -46,7 +46,7 @@ class CatsAdmissionTest(unittest.TestCase):
             }))
             socket = ["--socket-endpoint", f"ipc://{root}/sock"]
             with (root / "log").open("w") as log:
-                sched = subprocess.Popen(["batsched", "-v", variant, "--variant_options_filepath", options, *socket],
+                sched = subprocess.Popen(["batsched", "-v", variant, "--variant_options_filepath", config, *socket],
                                          stdout=log, stderr=log)
                 try:
                     subprocess.run(["batsim", "-p", FIXTURES / "platforms/green_window/green2hosts.xml",
@@ -78,6 +78,37 @@ class CatsAdmissionTest(unittest.TestCase):
                 with self.subTest(variant=variant, forecast=forecast):
                     self.assertEqual(self.run_schedule(specs, variant=variant, forecast=forecast, signal="water"),
                                      {"alone": expected})
+
+    def start_with_joint_signal(self, variant, **options):
+        """Start of a job alone, arriving at 1. Water weighs 4 times as much as carbon, so its clean hours win."""
+        schedule = self.run_schedule([("alone", 1, 900, 100)], variant=variant, forecast="known_future", signal="joint",
+                                     options=dict(alpha=.5, carbon_sigma=4, water_sigma=1, **options))
+        return schedule["alone"]
+
+    def test_joint_signal_chooses_the_cats_admission(self):
+        self.assertEqual(self.start_with_joint_signal("cats"), 5401)
+
+    def test_joint_signal_chooses_the_green_window(self):
+        self.assertEqual(self.start_with_joint_signal("green_window_scheduling"), 5400)
+
+    def test_joint_signal_chooses_the_green_window_with_a_delay_price(self):
+        start = self.start_with_joint_signal("green_window_scheduling", delay_price=1, include_queue_delay=True)
+        self.assertEqual(start, 5400)
+
+    def backfill_with_joint_signal(self, alpha):
+        """Start of a small job that arrives at 5500, behind a head that waits for the whole machine until 7200.
+        Carbon is dirty since 1800 and water is clean since 5400, so alpha decides whether Greenfilling backfills."""
+        specs = [("long", 0, 7200, 7200), ("head", 1900, 900, 100), ("small", 5500, 900, 100)]
+        schedule = self.run_schedule(specs, variant="greenfilling", signal="joint",
+                                     extra={"long": {"res": 1}, "small": {"res": 1}},
+                                     options=dict(alpha=alpha, carbon_sigma=1, water_sigma=1))
+        return schedule["small"]
+
+    def test_joint_signal_backfills_in_clean_water_when_water_weighs_more(self):
+        self.assertEqual(self.backfill_with_joint_signal(alpha=.25), 5500)
+
+    def test_joint_signal_blocks_backfill_in_dirty_carbon_when_carbon_weighs_more(self):
+        self.assertEqual(self.backfill_with_joint_signal(alpha=.75), 7300)
 
     def test_zero_budget(self):
         self.assertEqual(self.run_schedule([("alone", 1, 900, 100)], budget=0), {"alone": 1})

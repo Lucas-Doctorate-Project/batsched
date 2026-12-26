@@ -16,8 +16,8 @@ private:
     void enqueue_job(const Job *job, SortableJobOrder::UpdateInformation *update_info) override;
     double eligible_at(const Job &job) const;
 
-    std::string _signal;
     CSV_Parser _history;
+    std::string _signal;
     bool _previous_day;
     double _step;
     double _max_delay;

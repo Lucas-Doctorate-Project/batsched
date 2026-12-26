@@ -1,4 +1,5 @@
 #include "cats.hpp"
+#include "decision_signal.hpp"
 #include "forecast_mode.hpp"
 
 #include <algorithm>
@@ -9,20 +10,6 @@
 namespace
 {
 constexpr double day = 86400;
-
-// same names as green_window_scheduling; carbon when absent, as before the option existed
-std::string signal_property(const rapidjson::Document &options)
-{
-    if (!options.HasMember("signal"))
-        return "carbon_intensity";
-    if (options["signal"].IsString())
-    {
-        const std::string signal = options["signal"].GetString();
-        if (signal == "carbon" || signal == "water")
-            return signal + "_intensity";
-    }
-    throw std::invalid_argument("cats signal must be carbon or water");
-}
 
 std::string history_file(const rapidjson::Document &options)
 {
@@ -35,7 +22,7 @@ std::string history_file(const rapidjson::Document &options)
 Cats::Cats(Workload *workload, SchedulingDecision *decision, Queue *queue, ResourceSelector *selector,
            double rjms_delay, rapidjson::Document *options)
     : EasyBackfilling(workload, decision, queue, selector, rjms_delay, options),
-      _signal(signal_property(*options)), _history(history_file(*options), "AS0"),
+      _history(history_file(*options), "AS0"), _signal(select_decision_signal(*options, _history, true)),
       _previous_day(uses_previous_day(*options, true)), _step(_history.get_sampling_period(_signal))
 {
     if (!std::isfinite(_step) || _step <= 0 || std::fmod(day, _step) != 0)

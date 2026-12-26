@@ -11,6 +11,9 @@ public:
     CSV_Parser(const std::string & file, const std::string & zone);
     ~CSV_Parser();
 
+    /** Add the column joint_intensity, a weighted mean of carbon_intensity and water_intensity. */
+    void add_joint_intensity(double carbon_weight);
+
     double get_value(double timestamp, const std::string & property) const;
 
     double get_sum(const std::string & property, double start, double end) const;
