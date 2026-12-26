@@ -83,8 +83,8 @@ class CatsAdmissionTest(unittest.TestCase):
         self.assertEqual(self.run_schedule([("alone", 1, 900, 100)], budget=0), {"alone": 1})
 
     def test_original_fcfs_order_after_admission(self):
-        specs = [("ctx_block", 0, 7200, 5400), ("older", 1, 900, 100), ("newer", 3600, 900, 100)]
-        self.assertEqual(self.run_schedule(specs), {"ctx_block": 0, "older": 5400, "newer": 5500})
+        specs = [("block", 0, 7200, 5400), ("older", 1, 900, 100), ("newer", 3600, 900, 100)]
+        self.assertEqual(self.run_schedule(specs), {"block": 0, "older": 5400, "newer": 5500})
 
     def test_non_deferrable_job_starts_at_arrival(self):
         # Deferrable, this job waits for the clean hour (see the off-grid arrival test).
