@@ -72,13 +72,14 @@ void EasyBackfilling::make_decisions(double date,
 
     // Let's update the schedule's present
     _schedule.update_first_slice(date);
+    on_schedule_present_updated(date);
 
     // Queue sorting
     const Job * priority_job_after = nullptr;
     sort_queue_while_handling_priority_job(priority_job_before, priority_job_after, update_info, compare_info);
 
     // If no resources have been released, we can just try to backfill the newly-released jobs
-    if (_jobs_ended_recently.empty())
+    if (!must_traverse_whole_queue())
     {
         int nb_available_machines = _schedule.begin()->available_machines.size();
 

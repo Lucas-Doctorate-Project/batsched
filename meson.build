@@ -26,6 +26,8 @@ batsched_deps = [
 
 # Source files
 src = [
+    'src/algo/capacity_withholding.cpp',
+    'src/algo/capacity_withholding.hpp',
     'src/algo/cats.cpp',
     'src/algo/conservative_bf.cpp',
     'src/algo/conservative_bf.hpp',
