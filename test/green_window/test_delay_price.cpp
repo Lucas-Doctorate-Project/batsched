@@ -101,9 +101,33 @@ static void charges_the_wait_passed_on_to_the_queue()
     queue_delay.expect_started({ "a_head" });
 }
 
-// A queued job that fits now starts whatever the head does, so it adds nothing
-// and the head waits as without price_queue_delay.
-static void leaves_out_queued_jobs_that_can_start_now()
+// Both jobs fit now, but not together. Holding the 3-node head makes the 2-node
+// job wait for it, so the backlog is 2 x 10 / 4 = 5 s and the delay costs
+// 3500 x 15 x 10/3600 = 146, above the gain of 100. The head starts now.
+static void charges_a_job_that_only_fits_without_the_head()
+{
+    GreenWindowScenario scenario(4, { 100, 90 }, 10, 0, "backfill", QUEUE_DELAY_PRICE);
+    scenario.add_job("a_head", 3, 10);
+    scenario.add_job("b_waits", 2, 10);
+    scenario.dispatch(0, { "a_head", "b_waits" });
+    scenario.expect_started({ "a_head" });
+}
+
+// Each 2-node job behind the head fits beside it, but only one of them can. The
+// other waits, with the same backlog of 5 s as above.
+static void charges_a_job_that_only_fits_without_the_ones_ahead()
+{
+    GreenWindowScenario scenario(4, { 100, 90 }, 10, 0, "backfill", QUEUE_DELAY_PRICE);
+    scenario.add_job("a_head", 2, 10);
+    scenario.add_job("b_fits", 2, 10);
+    scenario.add_job("c_waits", 2, 10);
+    scenario.dispatch(0, { "a_head", "b_fits", "c_waits" });
+    scenario.expect_started({ "a_head", "b_fits" });
+}
+
+// A queued job that fits beside the head starts whatever the head does, so it
+// adds nothing and the head waits as without price_queue_delay.
+static void leaves_out_queued_jobs_that_start_beside_the_head()
 {
     GreenWindowScenario scenario(4, { 100, 90 }, 10, 0, "backfill", QUEUE_DELAY_PRICE);
     scenario.add_job("a_head", 2, 10);
@@ -154,7 +178,9 @@ void test_delay_price_regressions()
     waits_only_when_the_gain_beats_the_delay_price();
     logs_the_priced_score();
     charges_the_wait_passed_on_to_the_queue();
-    leaves_out_queued_jobs_that_can_start_now();
+    charges_a_job_that_only_fits_without_the_head();
+    charges_a_job_that_only_fits_without_the_ones_ahead();
+    leaves_out_queued_jobs_that_start_beside_the_head();
     leaves_out_displaced_jobs();
     logs_the_score_with_the_queue_backlog();
 }

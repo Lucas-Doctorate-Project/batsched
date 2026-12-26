@@ -99,12 +99,13 @@ private:
     WindowCandidate apply_minimum_gain(const WindowCandidate &now, const WindowCandidate &lowest) const;
     Rational first_grid_point_after(Rational date) const;
     void consider_window(const Job *job, Rational t0, Rational begin, WindowCandidate &best) const;
-    bool find_exact_allocation(const Job *job, Rational begin, Rational end, IntervalSet &machines) const;
+    bool find_exact_allocation(const Job *job, Rational begin, Rational end, IntervalSet &machines,
+        const IntervalSet &taken = IntervalSet::empty_interval_set()) const;
     IntervalSet available_machines_during_period(Rational begin, Rational end) const;
 
     double compute_window_score(const Job *job, Rational t0, Rational begin, Rational end) const;
     double compute_priced_window_score(const Job *job, Rational t0, Rational begin, Rational end) const;
-    double compute_queue_backlog_seconds(Rational date) const;
+    double compute_queue_backlog_seconds(const Job *scored, Rational date) const;
     double intensity_sum(Rational begin, Rational end) const;
 
     void request_displaced_start_calls(Rational date);

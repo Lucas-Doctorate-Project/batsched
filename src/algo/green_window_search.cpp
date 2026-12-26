@@ -14,7 +14,7 @@ GreenWindowScheduling::WindowCandidate GreenWindowScheduling::find_best_window(c
 {
     _intensity->issue_at(static_cast<double>(date));
     const Rational t0 = _displacement_origins.emplace(job, date).first->second;
-    _queue_backlog_seconds = _prices_queue_delay ? compute_queue_backlog_seconds(date) : 0.0;
+    _queue_backlog_seconds = _prices_queue_delay ? compute_queue_backlog_seconds(job, date) : 0.0;
     // The current runnable date remains a candidate off-grid and at an expired deadline.
     // b46671e renewed the horizon here, allowing successive searches to drift.
     WindowCandidate now;
@@ -89,10 +89,11 @@ void GreenWindowScheduling::consider_window(const Job *job, Rational t0, Rationa
     best.machines = machines;
 }
 
+// Nodes for the job over the whole interval, outside the held nodes and the ones in `taken`.
 bool GreenWindowScheduling::find_exact_allocation(
-    const Job *job, Rational begin, Rational end, IntervalSet &machines) const
+    const Job *job, Rational begin, Rational end, IntervalSet &machines, const IntervalSet &taken) const
 {
-    IntervalSet available_machines = available_machines_during_period(begin, end);
+    IntervalSet available_machines = available_machines_during_period(begin, end) - taken;
     // Keep the displaced allocations idle, including for jobs that finish before their start.
     available_machines -= machines_held_at(begin);
     return _selector->fit(job, available_machines, machines);
@@ -153,19 +154,30 @@ double GreenWindowScheduling::compute_priced_window_score(
         / JOULES_PER_KWH;
 }
 
-// The queued work that a hold would make wait longer, in seconds of the whole
-// machine: nodes x walltime of every queued job that cannot start at date, over
-// the machine's nodes. The jobs that fit now start whatever the held job does,
-// the job being scored among them, and the displaced ones already hold their
-// nodes, so neither counts. 0 when nobody waits for capacity, where holding
+// The queued work that a hold of the scored job would make wait longer, in
+// seconds of the whole machine: nodes x walltime of the queued jobs that would
+// not start now beside it, over the machine's nodes. The queue is walked as the
+// backfill walks it. The scored job takes its nodes first, then each job that
+// fits takes its own from the ones behind. Those jobs start whatever the scored
+// job does, so they do not count, and neither do the displaced ones, which
+// already hold their nodes. 0 when nobody waits for capacity, where holding
 // costs the others nothing.
-double GreenWindowScheduling::compute_queue_backlog_seconds(Rational date) const
+double GreenWindowScheduling::compute_queue_backlog_seconds(const Job *scored, Rational date) const
 {
+    IntervalSet taken;
+    find_exact_allocation(scored, date, date + scored->walltime, taken);
+
     double backlog_node_seconds = 0.0;
     for (std::list<SortableJob *>::const_iterator job_it = _queue->begin(); job_it != _queue->end(); ++job_it)
     {
         const Job *queued = (*job_it)->job;
-        if (!is_displaced(queued) && !fits_immediately(queued, date))
+        if (queued == scored || is_displaced(queued))
+            continue;
+
+        IntervalSet machines;
+        if (find_exact_allocation(queued, date, date + queued->walltime, machines, taken))
+            taken += machines;
+        else
             backlog_node_seconds += queued->nb_requested_resources * (double)queued->walltime;
     }
     return backlog_node_seconds / _nb_machines;
