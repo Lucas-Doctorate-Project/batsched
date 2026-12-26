@@ -29,6 +29,13 @@ public:
 
 protected:
     virtual void enqueue_job(const Job *job, SortableJobOrder::UpdateInformation *update_info);
+
+    // Hooks for policies that change what EASY sees, without copying its decisions
+    /** Called once the schedule starts at date, before any job is placed. */
+    virtual void on_schedule_present_updated(double date) { (void) date; }
+    /** Whether every waiting job may backfill at this event, or only the ones that just arrived. */
+    virtual bool must_traverse_whole_queue() const { return !_jobs_ended_recently.empty(); }
+
     Schedule _schedule;
     bool _debug = false;
 };

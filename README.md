@@ -39,7 +39,7 @@ Here is a quick (and probably outdated) list:
 
 ## Joint carbon and water signal
 
-The environmental policies decide by the `signal` option: `carbon`, `water` or `joint`. With `joint`, `cats`, `green_window_scheduling` and `greenfilling` decide by a weighted mean of both intensities:
+The environmental policies decide by the `signal` option: `carbon`, `water` or `joint`. With `joint`, `cats`, `green_window_scheduling`, `greenfilling` and `capacity_withholding` decide by a weighted mean of both intensities:
 
 ```text
 joint_intensity = w * carbon_intensity + (1 - w) * water_intensity
@@ -71,9 +71,35 @@ Pass a JSON file with `--variant_options_filepath`. For example:
 The CSV uses the Batsim trace columns `timestamp,zone,property,value` and the series `AS0,carbon_intensity`. To score water instead, add `"signal": "water"` and supply the series `AS0,water_intensity`. The option accepts the same values as in `green_window_scheduling`, and `carbon` is the default. Supply a regular grid dividing 24 hours and include the day before time zero with negative timestamps. Use `max_delay_seconds = 0` to check EASY equivalence. The log records `cats_admission JOB SUBMITTED ELIGIBLE` for each arrival.
 
 
+## Capacity withholding with EASY
+
+The `capacity_withholding` variant (EASY-CC) is EASY that keeps `withheld_nodes` nodes idle during the dirtiest hours of each day.
+
+1. **Plan.** At the first event of each day, it plans that day and the next. The dirty slots of a day are the `dirty_fraction` share of its trace steps with the highest forecast intensity, the earliest first among equal values. Contiguous dirty slots form a block.
+2. **Withhold.** At every event, fake jobs take up to `withheld_nodes` free nodes in every block ahead. EASY plans by walltime around them, so a job starts only if it fits beside them.
+3. **Return.** When a block ends, the scheduler wakes up and tries the whole queue again.
+
+```json
+{"intensity_trace": "trace.csv", "intensity_zone": "AS0", "signal": "carbon", "withheld_nodes": 200, "dirty_fraction": 0.25}
+```
+
+With `"plan_ahead": false` (default `true`), only the block in progress is withheld. A job may then start before a block and run into it. No node idles ahead of a block because of a long walltime, but the withholding reaches `withheld_nodes` only as running jobs end. The blocks are the same.
+
+By default every block withholds the same number of nodes, even on a day when the intensity hardly changes. Two options adapt the plan to the forecast. Only one can be set, and both work with either value of `plan_ahead`:
+
+- `min_dirty_premium` skips whole days. A day has blocks only if the mean of its dirty slots is at least this fraction above the mean of the day. With 0.1, a day with a mean of 300 g/kWh needs dirty slots of 330 g/kWh or more on average.
+- `block_contrast_sigma` scales each block. The contrast is the mean of the block minus the mean of the six hours after it, when the withheld work tends to run. The block withholds `withheld_nodes * min(1, contrast / (2 * block_contrast_sigma))` nodes, and none if the contrast is not positive. Use the standard deviation of the signal, taken from data before the run. One deviation of contrast then withholds half of the nodes, and two or more withhold all of them. The trace step must divide six hours, and `known_future` needs six hours of trace after each block.
+
+- Running jobs and the reservation of the queue's head never move.
+- A head that needs more than the nodes left shrinks the withholding while it waits, so it never starves.
+- Nothing is withheld while a non-deferrable job waits.
+- With `withheld_nodes = 0` (default) the variant is EASY.
+
+`forecast` is `known_future` (default) or `previous_day`. The latter repeats the 24 hours of completed samples before midnight for both days, and needs the day before time zero in the trace. The trace step must divide 24 hours. The log records one `{"event":"capacity_blocks","issued":…,"withheld_nodes":…,"blocks":[[begin,end],…]}` record per plan, plus `"plan_ahead":false` when the option is off. With an adaptive option the event is `capacity_plan`, and `"targets":[…]` gives the nodes of each block.
+
 ## Non-deferrable jobs
 
-A job with `"deferrable": false` in the workload is never delayed on purpose, but it can still wait for nodes held by another job, such as one that `green_window_scheduling` delays. `cats` admits it at arrival, `green_window_scheduling` starts it as soon as it fits, and `greenfilling` backfills it even when the intensity is above its moving average. Jobs are deferrable by default. Batsim forwards the field to the scheduler with the rest of the job description.
+A job with `"deferrable": false` in the workload is never delayed on purpose, but it can still wait for nodes held by another job, such as one that `green_window_scheduling` delays. `cats` admits it at arrival, `green_window_scheduling` starts it as soon as it fits, `greenfilling` backfills it even when the intensity is above its moving average, and `capacity_withholding` withholds no node while it waits. Jobs are deferrable by default. Batsim forwards the field to the scheduler with the rest of the job description.
 
 ## Delay price in green window scheduling
 
