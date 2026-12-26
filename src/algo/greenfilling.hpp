@@ -1,36 +1,48 @@
 #pragma once
 
-#include <memory>
+#include <string>
 
 #include "csv_parser.hpp"
 #include "easy_bf.hpp"
 
+/**
+ * EASY-CB: EASY that backfills only while the intensity is low. The head of the queue starts as under EASY, and so do
+ * the jobs that are not deferrable.
+ *
+ * At each event the gate opens if the current intensity is at most a reference, its moving average over the events.
+ * EASY then runs and asks can_backfill about each job behind the head.
+ */
 class Greenfilling : public EasyBackfilling
 {
 public:
-    Greenfilling(Workload * workload, SchedulingDecision * decision, Queue * queue, ResourceSelector * selector,
-                 double rjms_delay, rapidjson::Document * variant_options);
-    virtual ~Greenfilling();
+    Greenfilling(Workload *workload, SchedulingDecision *decision, Queue *queue, ResourceSelector *selector,
+        double rjms_delay, rapidjson::Document *options);
 
-    virtual void on_simulation_start(double date, const rapidjson::Value & batsim_config);
+    void on_simulation_start(double date, const rapidjson::Value &batsim_config) override;
+    void make_decisions(double date, SortableJobOrder::UpdateInformation *update_info,
+        SortableJobOrder::CompareInformation *compare_info) override;
 
-    virtual void make_decisions(double date,
-                                SortableJobOrder::UpdateInformation * update_info,
-                                SortableJobOrder::CompareInformation * compare_info);
+protected:
+    bool can_backfill(const Job *job) const override;
 
 private:
-    void update_ema(double intensity);
-    void sample_intensity(double date);
-    bool should_allow_backfilling() const;
+    // Before EASY runs
+    void update_gate(double date);
+    void observe_intensity(double date);
+    bool is_intensity_low() const;
 
-    std::unique_ptr<CSV_Parser> _intensity_source;
-    std::string _signal_property;
-    std::string _signal_name;
+    // The reference
+    void update_moving_average();
 
-    double _intensity = 0.0;
-    double _ema = 0.0;
-    bool _ema_initialized = false;
+    // The debug log
+    void log_gate(double date) const;
 
-    double _smoothing_factor = 0.3;
-    bool _greenfilling_debug = false;
+    CSV_Parser _trace;
+    std::string _property;
+    double _smoothing_factor;
+    bool _greenfilling_debug;
+
+    double _intensity = 0;
+    double _reference; // NaN until the first observation, which leaves the gate open
+    bool _gate_open = true;
 };

@@ -1,220 +1,116 @@
 #include "greenfilling.hpp"
 #include "decision_signal.hpp"
 
+#include <cmath>
+#include <limits>
 #include <loguru.hpp>
+#include <stdexcept>
 
-#include "../pempek_assert.hpp"
-
-using namespace std;
-
-Greenfilling::Greenfilling(Workload * workload,
-                           SchedulingDecision * decision,
-                           Queue * queue,
-                           ResourceSelector * selector,
-                           double rjms_delay,
-                           rapidjson::Document * variant_options) :
-    EasyBackfilling(workload, decision, queue, selector, rjms_delay, variant_options)
+namespace
 {
-    PPK_ASSERT_ERROR(variant_options->HasMember("intensity_trace"),
-                     "Greenfilling: required option 'intensity_trace' (CSV path) is missing");
-    PPK_ASSERT_ERROR((*variant_options)["intensity_trace"].IsString(),
-                     "Greenfilling: option 'intensity_trace' must be a string");
-    string intensity_trace = (*variant_options)["intensity_trace"].GetString();
+std::string required_string(const rapidjson::Document &options, const char *name)
+{
+    if (!options.HasMember(name) || !options[name].IsString())
+        throw std::invalid_argument(std::string("greenfilling requires a string ") + name);
+    return options[name].GetString();
+}
 
-    PPK_ASSERT_ERROR(variant_options->HasMember("intensity_zone"),
-                     "Greenfilling: required option 'intensity_zone' is missing");
-    PPK_ASSERT_ERROR((*variant_options)["intensity_zone"].IsString(),
-                     "Greenfilling: option 'intensity_zone' must be a string");
-    string intensity_zone = (*variant_options)["intensity_zone"].GetString();
+double smoothing_factor_option(const rapidjson::Document &options)
+{
+    return options.HasMember("smoothing_factor") ? options["smoothing_factor"].GetDouble() : 0.3;
+}
 
-    _intensity_source = std::make_unique<CSV_Parser>(intensity_trace, intensity_zone);
+bool debug_option(const rapidjson::Document &options)
+{
+    return options.HasMember("greenfilling_debug") && options["greenfilling_debug"].GetBool();
+}
 
-    _signal_property = select_decision_signal(*variant_options, *_intensity_source, true);
-    _signal_name = _signal_property.substr(0, _signal_property.find('_'));
+/** carbon, water or joint, from the name of the series. */
+std::string signal_name(const std::string &property)
+{
+    return property.substr(0, property.find('_'));
+}
+}
 
-    if (variant_options->HasMember("smoothing_factor"))
-        _smoothing_factor = (*variant_options)["smoothing_factor"].GetDouble();
-
-    if (variant_options->HasMember("greenfilling_debug"))
-        _greenfilling_debug = (*variant_options)["greenfilling_debug"].GetBool();
-
+Greenfilling::Greenfilling(Workload *workload, SchedulingDecision *decision, Queue *queue, ResourceSelector *selector,
+    double rjms_delay, rapidjson::Document *options)
+    : EasyBackfilling(workload, decision, queue, selector, rjms_delay, options)
+    , _trace(required_string(*options, "intensity_trace"), required_string(*options, "intensity_zone"))
+    , _property(select_decision_signal(*options, _trace, true))
+    , _smoothing_factor(smoothing_factor_option(*options))
+    , _greenfilling_debug(debug_option(*options))
+    , _reference(std::numeric_limits<double>::quiet_NaN())
+{
     if (_greenfilling_debug)
-        LOG_F(INFO, "Greenfilling initialized with intensity_trace='%s', intensity_zone='%s', signal=%s, smoothing_factor=%g",
-              intensity_trace.c_str(), intensity_zone.c_str(),
-              _signal_name.c_str(), _smoothing_factor);
+        LOG_F(INFO,
+            "Greenfilling initialized with intensity_trace='%s', intensity_zone='%s', signal=%s, smoothing_factor=%g",
+            required_string(*options, "intensity_trace").c_str(), required_string(*options, "intensity_zone").c_str(),
+            signal_name(_property).c_str(), _smoothing_factor);
 }
 
-Greenfilling::~Greenfilling()
-{
-}
-
-void Greenfilling::on_simulation_start(double date, const rapidjson::Value & batsim_config)
+void Greenfilling::on_simulation_start(double date, const rapidjson::Value &batsim_config)
 {
     EasyBackfilling::on_simulation_start(date, batsim_config);
-    sample_intensity(date);
+    observe_intensity(date);
 }
 
-void Greenfilling::update_ema(double intensity)
+// ---------------------------------------------------------------------------------------------------------------
+// The event: open or close the gate, and let EASY run (it calls back below).
+
+void Greenfilling::make_decisions(
+    double date, SortableJobOrder::UpdateInformation *update_info, SortableJobOrder::CompareInformation *compare_info)
 {
-    if (!_ema_initialized)
-    {
-        _ema = intensity;
-        _ema_initialized = true;
-        if (_greenfilling_debug)
-            LOG_F(INFO, "EMA initialized to %g", _ema);
-    }
-    else
-    {
-        _ema = _smoothing_factor * intensity + (1.0 - _smoothing_factor) * _ema;
-        if (_greenfilling_debug)
-            LOG_F(INFO, "EMA updated to %g (current=%g)", _ema, intensity);
-    }
+    update_gate(date);
+    EasyBackfilling::make_decisions(date, update_info, compare_info);
 }
 
-void Greenfilling::sample_intensity(double date)
+void Greenfilling::update_gate(double date)
 {
-    double value = _intensity_source->get_value(date, _signal_property);
-
-    if (!std::isnan(value))
-    {
-        _intensity = value;
-        update_ema(value);
-    }
-}
-
-bool Greenfilling::should_allow_backfilling() const
-{
-    if (!_ema_initialized)
-        return true;
-
-    return _intensity <= _ema;
-}
-
-void Greenfilling::make_decisions(double date,
-                                  SortableJobOrder::UpdateInformation * update_info,
-                                  SortableJobOrder::CompareInformation * compare_info)
-{
-    sample_intensity(date);
-
-    const Job * priority_job_before = _queue->first_job_or_nullptr();
-
-    // Remove finished jobs from the schedule
-    for (const string & ended_job_id : _jobs_ended_recently)
-        _schedule.remove_job((*_workload)[ended_job_id]);
-
-    // Handle recently released jobs
-    std::vector<std::string> recently_queued_jobs;
-    for (const string & new_job_id : _jobs_released_recently)
-    {
-        const Job * new_job = (*_workload)[new_job_id];
-
-        if (new_job->nb_requested_resources > _nb_machines)
-        {
-            _decision->add_reject_job(new_job_id, date);
-        }
-        else if (!new_job->has_walltime)
-        {
-            LOG_SCOPE_FUNCTION(INFO);
-            LOG_F(INFO, "Date=%g. Rejecting job '%s' as it has no walltime", date, new_job_id.c_str());
-            _decision->add_reject_job(new_job_id, date);
-        }
-        else
-        {
-            _queue->append_job(new_job, update_info);
-            recently_queued_jobs.push_back(new_job_id);
-        }
-    }
-
-    // Update the schedule's present
-    _schedule.update_first_slice(date);
-
-    // Queue sorting and priority job handling
-    const Job * priority_job_after = nullptr;
-    sort_queue_while_handling_priority_job(priority_job_before, priority_job_after, update_info, compare_info);
-
-    // Determine whether backfilling is allowed based on intensity
-    bool allow_backfilling = should_allow_backfilling();
-
+    observe_intensity(date);
+    _gate_open = is_intensity_low();
     if (_greenfilling_debug)
-    {
-        LOG_F(INFO, "Greenfilling decision at date=%g: allow_backfilling=%d (signal=%s)",
-              date, (int)allow_backfilling, _signal_name.c_str());
-        LOG_F(INFO, "  intensity=%g, ema=%g, initialized=%d", _intensity, _ema, (int)_ema_initialized);
-    }
+        log_gate(date);
+}
 
-    // If no resources have been released, try to backfill newly-queued jobs
-    // (if allowed). Non-deferrable jobs backfill as under EASY, whatever the intensity.
-    if (_jobs_ended_recently.empty())
-    {
-        int nb_available_machines = _schedule.begin()->available_machines.size();
+/** Reads the current intensity and brings the reference up to it. A trace without the signal observes nothing. */
+void Greenfilling::observe_intensity(double date)
+{
+    const double intensity = _trace.get_value(date, _property);
+    if (std::isnan(intensity))
+        return;
+    _intensity = intensity;
+    update_moving_average();
+}
 
-        for (unsigned int i = 0; i < recently_queued_jobs.size() && nb_available_machines > 0; ++i)
-        {
-            const string & new_job_id = recently_queued_jobs[i];
-            const Job * new_job = (*_workload)[new_job_id];
+bool Greenfilling::is_intensity_low() const
+{
+    return std::isnan(_reference) || _intensity <= _reference;
+}
 
-            if ((allow_backfilling || !new_job->deferrable) &&
-                _queue->contains_job(new_job) &&
-                new_job != priority_job_after &&
-                new_job->nb_requested_resources <= nb_available_machines)
-            {
-                Schedule::JobAlloc alloc = _schedule.add_job_first_fit(new_job, _selector);
-                if (alloc.started_in_first_slice)
-                {
-                    _decision->add_execute_job(new_job_id, alloc.used_machines, date);
-                    _queue->remove_job(new_job);
-                    nb_available_machines -= new_job->nb_requested_resources;
-                }
-                else
-                    _schedule.remove_job(new_job);
-            }
-        }
-    }
-    else
-    {
-        // Some resources have been released; traverse the whole queue.
-        auto job_it = _queue->begin();
-        int nb_available_machines = _schedule.begin()->available_machines.size();
+// ---------------------------------------------------------------------------------------------------------------
+// The reference: a moving average over the scheduler events.
 
-        while (job_it != _queue->end() && nb_available_machines > 0)
-        {
-            const Job * job = (*job_it)->job;
+void Greenfilling::update_moving_average()
+{
+    const bool is_first = std::isnan(_reference);
+    _reference = is_first ? _intensity : _smoothing_factor * _intensity + (1.0 - _smoothing_factor) * _reference;
+    if (_greenfilling_debug && is_first)
+        LOG_F(INFO, "EMA initialized to %g", _reference);
+    else if (_greenfilling_debug)
+        LOG_F(INFO, "EMA updated to %g (current=%g)", _reference, _intensity);
+}
 
-            if (_schedule.contains_job(job))
-                _schedule.remove_job(job);
+// ---------------------------------------------------------------------------------------------------------------
+// Inside EASY: which jobs may backfill.
 
-            if (job == priority_job_after) // Priority job: always schedule
-            {
-                Schedule::JobAlloc alloc = _schedule.add_job_first_fit(job, _selector);
+bool Greenfilling::can_backfill(const Job *job) const
+{
+    return _gate_open || !job->deferrable;
+}
 
-                if (alloc.started_in_first_slice)
-                {
-                    _decision->add_execute_job(job->id, alloc.used_machines, date);
-                    job_it = _queue->remove_job(job_it);
-                    priority_job_after = _queue->first_job_or_nullptr();
-                }
-                else
-                    ++job_it;
-            }
-            else if (allow_backfilling || !job->deferrable) // Non-priority job: only if backfilling allowed
-            {
-                Schedule::JobAlloc alloc = _schedule.add_job_first_fit(job, _selector);
-
-                if (alloc.started_in_first_slice)
-                {
-                    _decision->add_execute_job(job->id, alloc.used_machines, date);
-                    job_it = _queue->remove_job(job_it);
-                }
-                else
-                {
-                    _schedule.remove_job(job);
-                    ++job_it;
-                }
-            }
-            else // Backfilling blocked: skip non-priority job
-            {
-                ++job_it;
-            }
-        }
-    }
+void Greenfilling::log_gate(double date) const
+{
+    LOG_F(INFO, "Greenfilling decision at date=%g: allow_backfilling=%d (signal=%s)", date, (int)_gate_open,
+        signal_name(_property).c_str());
+    LOG_F(INFO, "  intensity=%g, ema=%g, initialized=%d", _intensity, _reference, (int)!std::isnan(_reference));
 }
