@@ -153,8 +153,9 @@ double GreenWindowScheduling::get_min_relative_gain_option(rapidjson::Document *
     return value;
 }
 
-// Optional, in the signal's unit per kWh per hour of delay. Absent keeps the original score. 0 is valid: it
-// scores the footprint alone, without the hole's idle.
+// Optional, in the signal's unit per kWh per hour of delay, so a value only makes sense for one signal in one
+// region. The experiments choose it as a multiple of the signal's standard deviation. Absent keeps the original
+// score. 0 is valid: it scores the footprint alone, without the hole's idle.
 double GreenWindowScheduling::get_delay_price_option(rapidjson::Document *variant_options)
 {
     const char *option_name = "delay_price";

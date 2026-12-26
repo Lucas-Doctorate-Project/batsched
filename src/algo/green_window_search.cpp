@@ -130,19 +130,25 @@ double GreenWindowScheduling::compute_window_score(const Job *job, Rational t0, 
     return (double)job->nb_requested_resources * (computing_impact + idle_impact) / JOULES_PER_KWH;
 }
 
-// What running in the window adds to the footprint, plus a price for the delay.
-// The nodes are on whether the job runs or not, so only the power above idle
-// moves with it and the idle of the hole costs nothing: the footprint depends
-// only on when the nodes are busy. Each hour from t0 to begin costs as much as
-// running the job at an intensity delay_price higher. Like the delay of the
-// area-weighted response time, the price grows with nodes x walltime.
+// What running in the window adds to the footprint, plus a price for the delay,
+// in the signal's own unit:
 //
-// With include_queue_delay, it also prices the wait the hold passes on to the
-// queue. The held nodes idle while jobs wait for capacity, so on a full machine
-// each of those jobs waits about nodes x delay / machine nodes longer. Over a
-// backlog of B node-seconds the area-weighted wait then grows by
-// nodes x delay x B / machine nodes: the job's own wait with B / machine nodes
-// in place of its walltime. Returned in the signal's own unit.
+//   nodes x (computing - idle watts) x (intensity sum + delay_price x delayed x delay)
+//
+// The nodes are on whether the job runs or not, so only the power above idle
+// moves with it, and the idle of the hole costs nothing. Each hour of delay
+// costs as much as running the job at an intensity delay_price higher.
+//
+// `delayed` is the job's walltime, so the price grows by area, as in the
+// area-weighted response time (AWRT). AWRT weighs by the actual run time, which
+// the scheduler cannot know. The requested walltime is an approximation, often
+// far above it.
+//
+// With include_queue_delay, `delayed` adds the queue's backlog. The held nodes
+// idle, so each job waiting for capacity waits about nodes x delay / machine
+// nodes longer. Over a backlog of B node-seconds, the area-weighted wait grows by
+// nodes x delay x B / machine nodes, the job's own term with B / machine nodes in
+// place of its walltime.
 double GreenWindowScheduling::compute_priced_window_score(
     const Job *job, Rational t0, Rational begin, Rational end) const
 {

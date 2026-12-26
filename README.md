@@ -56,9 +56,31 @@ A job with `"deferrable": false` in the workload is never delayed on purpose, bu
 
 ## Delay price in green window scheduling
 
-By default, `green_window_scheduling` scores a window by the job's energy in it plus the idle energy of its nodes from the first time it could run until the window. The idle term acts as a hidden delay cost, priced per node and by `idle_watts`. With the `delay_price` option the score is instead `nodes x (computing_watts - idle_watts) x (intensity integral over the window + delay_price x walltime x delay in hours)`. The first term is what running in the window adds to the footprint when the nodes stay on, so `idle_watts` scales the score but does not change the choice. The second prices the delay by area, like the area-weighted response time. One hour of delay costs as much as running the job at an intensity `delay_price` higher, so the price is in the signal's unit per kWh per hour, such as `{"delay_price": 0.9}` for 0.9 gCO2eq/kWh per hour. 0 scores the footprint alone. Leave the option out to keep the original score.
+By default, `green_window_scheduling` scores a window by the job's energy in it plus the energy its nodes idle while they wait for it. That idle term is a hidden price on delay. Two options make the price explicit:
 
-`delay_price` charges only the held job's own wait. While its nodes are held they idle, so on a full machine the jobs waiting for capacity wait longer too. With `"include_queue_delay": true` the score also charges that wait, replacing `walltime` above by `walltime + B / machine nodes`, where `B` is nodes x walltime summed over the queued jobs that cannot start at the decision. A hold of `nodes` for `d` hours delays each of them by about `nodes x d / machine nodes`, so their area-weighted wait grows by `nodes x d x B / machine nodes`. Jobs that fit at the decision and jobs already displaced are left out, so with nobody waiting for capacity the option changes nothing. It needs `delay_price`.
+- `delay_price` charges each hour that the job itself waits.
+- `include_queue_delay` also charges the wait that holding its nodes passes on to the queue. It needs `delay_price`.
+
+The window with the lowest score wins:
+
+```text
+score = nodes * (computing_watts - idle_watts) * (intensity summed over the window + delay_price * delayed * delay)
+
+delay    hours from the job's first possible start to the window
+delayed  walltime                      with delay_price alone
+         walltime + B / machine nodes  with include_queue_delay
+B        nodes * walltime, summed over the queued jobs that would not start now beside this job
+```
+
+**Example.** A 4-hour job can start now, at a mean intensity of 300 g/kWh, or in 2 hours, at 280 g/kWh. Waiting saves (300 - 280) * 4 = 80. With `{"delay_price": 5}` the delay costs 5 * 4 * 2 = 40, so the job waits. Now let 5000 node-hours be queued behind it on a 1000-node machine. With `{"delay_price": 5, "include_queue_delay": true}` the delay costs 5 * (4 + 5000 / 1000) * 2 = 90, so the job starts now.
+
+Notes on `delay_price`:
+
+- Its unit is the signal's own, per kWh and per hour of delay. The same number means different things for carbon and water, and in different countries. To compare runs, choose it as a multiple of the signal's standard deviation.
+- 0 scores the footprint alone. Without the option, the original score is kept.
+- `computing_watts` must be above `idle_watts`. Both scale the score, but neither changes the choice.
+
+Both terms are estimates. They use the requested walltime, which is often much longer than the run, and `B` only sees the jobs queued at the decision.
 
 ## Intensity information in the six-hour comparison
 
