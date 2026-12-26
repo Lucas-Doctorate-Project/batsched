@@ -1,4 +1,5 @@
 #include "greenfilling.hpp"
+#include "decision_signal.hpp"
 
 #include <loguru.hpp>
 
@@ -28,18 +29,8 @@ Greenfilling::Greenfilling(Workload * workload,
 
     _intensity_source = std::make_unique<CSV_Parser>(intensity_trace, intensity_zone);
 
-    if (variant_options->HasMember("signal"))
-    {
-        PPK_ASSERT_ERROR((*variant_options)["signal"].IsString(),
-                         "Greenfilling: option 'signal' must be a string ('carbon' or 'water')");
-        string signal_str = (*variant_options)["signal"].GetString();
-        if (signal_str == "carbon")
-            _signal = Signal::Carbon;
-        else if (signal_str == "water")
-            _signal = Signal::Water;
-        else
-            PPK_ASSERT_ERROR(false, "Greenfilling: unknown 'signal' value '%s' (expected 'carbon' or 'water')", signal_str.c_str());
-    }
+    _signal_property = select_decision_signal(*variant_options, *_intensity_source, true);
+    _signal_name = _signal_property.substr(0, _signal_property.find('_'));
 
     if (variant_options->HasMember("smoothing_factor"))
         _smoothing_factor = (*variant_options)["smoothing_factor"].GetDouble();
@@ -50,7 +41,7 @@ Greenfilling::Greenfilling(Workload * workload,
     if (_greenfilling_debug)
         LOG_F(INFO, "Greenfilling initialized with intensity_trace='%s', intensity_zone='%s', signal=%s, smoothing_factor=%g",
               intensity_trace.c_str(), intensity_zone.c_str(),
-              _signal == Signal::Carbon ? "carbon" : "water", _smoothing_factor);
+              _signal_name.c_str(), _smoothing_factor);
 }
 
 Greenfilling::~Greenfilling()
@@ -82,8 +73,7 @@ void Greenfilling::update_ema(double intensity)
 
 void Greenfilling::sample_intensity(double date)
 {
-    const char * column = _signal == Signal::Carbon ? "carbon_intensity" : "water_intensity";
-    double value = _intensity_source->get_value(date, column);
+    double value = _intensity_source->get_value(date, _signal_property);
 
     if (!std::isnan(value))
     {
@@ -148,7 +138,7 @@ void Greenfilling::make_decisions(double date,
     if (_greenfilling_debug)
     {
         LOG_F(INFO, "Greenfilling decision at date=%g: allow_backfilling=%d (signal=%s)",
-              date, (int)allow_backfilling, _signal == Signal::Carbon ? "carbon" : "water");
+              date, (int)allow_backfilling, _signal_name.c_str());
         LOG_F(INFO, "  intensity=%g, ema=%g, initialized=%d", _intensity, _ema, (int)_ema_initialized);
     }
 
