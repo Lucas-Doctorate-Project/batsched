@@ -20,6 +20,10 @@
  *
  * Without plan_ahead (EASY-CC current), only the block in progress is withheld. A job may start before a block and run
  * into it, so no node idles ahead of a block for the sake of a walltime.
+ *
+ * EASY-CC adaptive withholds less when the forecast promises less, by one of two rules. min_dirty_premium skips the days
+ * whose dirty slots barely stand out. block_contrast_sigma scales the nodes of each block by how much cleaner the six
+ * hours after it are.
  */
 class CapacityWithholding : public EasyBackfilling
 {
@@ -40,9 +44,15 @@ private:
     {
         double begin;
         double end;
+        int nodes; // what the plan asks for, before the limits of each event
     };
 
+    // The adaptive rules
+    bool gates_days() const;
+    bool scales_blocks() const;
+
     void check_trace_grid() const;
+    void check_adaptive_options() const;
 
     // Before EASY runs
     void remove_fake_jobs();
@@ -53,9 +63,16 @@ private:
     // The day-ahead plan
     void plan_day(double day_begin);
     std::vector<double> forecast_day(double day_begin) const;
-    void append_dirty_blocks(const std::vector<bool> &dirty, double day_begin);
-    void append_block(double begin, double end);
+    bool is_day_worth_withholding(const std::vector<double> &forecast, const std::vector<bool> &dirty) const;
+    void append_dirty_blocks(const std::vector<double> &forecast, const std::vector<bool> &dirty, double day_begin);
+    void append_block(double begin, double end, int nodes);
+    int compute_block_nodes(const std::vector<double> &forecast, size_t first, size_t stop, double block_end) const;
+    long double forecast_mean_after_block(const std::vector<double> &forecast, size_t stop, double block_end) const;
+    int scale_nodes_by_contrast(double contrast) const;
+
+    // The plan log
     std::string format_blocks_json() const;
+    std::string format_block_nodes_json() const;
     void log_plan() const;
 
     // Once EASY has moved the schedule's present
@@ -78,6 +95,9 @@ private:
     int _withheld_nodes;
     double _dirty_fraction;
     bool _plan_ahead;
+    // Negative when the option is absent, since 0 is a valid value for both
+    double _min_dirty_premium;
+    double _block_contrast_sigma;
     double _step;
 
     // The plan in force, and the midnight it was issued for (NaN before the first)
