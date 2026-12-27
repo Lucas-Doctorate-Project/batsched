@@ -39,7 +39,7 @@ Here is a quick (and probably outdated) list:
 
 ## Joint carbon and water signal
 
-The environmental policies decide by the `signal` option: `carbon`, `water` or `joint`. With `joint`, `cats`, `green_window_scheduling`, `greenfilling` and `capacity_withholding` decide by a weighted mean of both intensities:
+The environmental policies decide by the `signal` option: `carbon`, `water` or `joint`. With `joint`, `cats`, `green_window_scheduling`, `greenfilling`, `capacity_withholding` and `capacity_preemption` decide by a weighted mean of both intensities:
 
 ```text
 joint_intensity = w * carbon_intensity + (1 - w) * water_intensity
@@ -97,6 +97,30 @@ By default every block withholds the same number of nodes, even on a day when th
 
 `forecast` is `known_future` (default) or `previous_day`. The latter repeats the 24 hours of completed samples before midnight for both days, and needs the day before time zero in the trace. The trace step must divide 24 hours. The log records one `{"event":"capacity_blocks","issued":…,"withheld_nodes":…,"blocks":[[begin,end],…]}` record per plan, plus `"plan_ahead":false` when the option is off. With an adaptive option the event is `capacity_plan`, and `"targets":[…]` gives the nodes of each block.
 
+## Pausing running jobs with EASY
+
+The `capacity_preemption` variant (EASY-CP) is `capacity_withholding` with only the block in progress withheld, plus a pause for running jobs. There, the withheld nodes are reached only as running jobs end. Here, jobs pause when the block begins.
+
+1. **Choose.** At the first event of a block, the excess is the number of nodes that must leave so that `withheld_nodes` are idle. A running job may pause if it is deferrable and has walltime left for the rest of the block. Jobs are taken from the shortest walltime to the longest, and one that is wider than the excess left is skipped. Some excess may therefore remain.
+2. **Pause.** Batsim cannot suspend a job, so the scheduler kills it and registers the rest of its work as a new job, `<id>_p1`. Both appear in Batsim's output, and the first ends as `COMPLETED_KILLED`.
+3. **Resume.** The rest holds the same nodes from the end of the block on. It starts there before any waiting job.
+
+```json
+{"intensity_trace": "trace.csv", "intensity_zone": "AS0", "signal": "carbon", "withheld_nodes": 200, "dirty_fraction": 0.25, "checkpoint_cost_seconds": 600}
+```
+
+`checkpoint_cost_seconds` (default 0) is the time that a pause adds to the job, to save its state and to restart. The rest of the job runs that much longer, with its nodes at full power, and may use that much more walltime. The cost also decides which blocks pause jobs. Take the premium of a block, the fraction by which its mean forecast is above the mean of the day. Jobs pause only if the premium times the duration of the block is above the cost. For example, a 3-hour block 10% above the day is worth 18 minutes, so it pauses jobs at a cost of 10 minutes and not at 30.
+
+**Example.** Two 1-node jobs hold a 2-node machine at 1 h, when a block of 6 h begins with `withheld_nodes = 1`. Both have more than 6 h of walltime left. The one that asked for less pauses, and the rest of it starts at 7 h on the same node.
+
+- A job pauses at most once, for no longer than the block.
+- The choice only uses the requested walltime. The profile of a job, which tells how long it really runs, only serves to describe the rest of it to Batsim.
+- The head of the queue may start later, because the rest of a paused job goes first.
+- Nothing pauses while a non-deferrable job waits, or while a head needs the withheld nodes.
+- With `withheld_nodes = 0` the variant is EASY.
+
+Run Batsim with `--enable-dynamic-jobs --forward-profiles-on-submission`. The other options are those of `capacity_withholding`, except `plan_ahead`, which is refused. The log has the same plan records, and one `{"event":"pause","date":…,"resume":…,"job":…,"nodes":…,"checkpoint_cost":…}` record per pause. Only profiles with a single amount of work can be split (`parallel_homogeneous` and `delay`).
+
 ## Backfilling gate in Greenfilling
 
 The `greenfilling` variant (EASY-CB) is EASY that backfills only while the current intensity is at most a reference. The head of the queue always starts as under EASY. `backfill_reference` chooses the reference:
@@ -114,7 +138,7 @@ With `past_day_mean`, the scheduler wakes up at each trace step while the gate i
 
 ## Non-deferrable jobs
 
-A job with `"deferrable": false` in the workload is never delayed on purpose, but it can still wait for nodes held by another job, such as one that `green_window_scheduling` delays. `cats` admits it at arrival, `green_window_scheduling` starts it as soon as it fits, `greenfilling` backfills it even when the intensity is above its reference, and `capacity_withholding` withholds no node while it waits. Jobs are deferrable by default. Batsim forwards the field to the scheduler with the rest of the job description.
+A job with `"deferrable": false` in the workload is never delayed on purpose, but it can still wait for nodes held by another job, such as one that `green_window_scheduling` delays. `cats` admits it at arrival, `green_window_scheduling` starts it as soon as it fits, `greenfilling` backfills it even when the intensity is above its reference, and `capacity_withholding` withholds no node while it waits. `capacity_preemption` does the same and never pauses such a job. Jobs are deferrable by default. Batsim forwards the field to the scheduler with the rest of the job description.
 
 ## Delay price in green window scheduling
 

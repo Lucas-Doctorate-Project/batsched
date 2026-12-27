@@ -94,6 +94,19 @@ double compute_dirty_premium(const std::vector<double> &forecast, const std::vec
     return std::max(0.0, double(dirty_sum * forecast.size() / (day_sum * nb_dirty) - 1));
 }
 
+/** The mean forecast of the slots in [first, stop). */
+long double compute_mean(const std::vector<double> &forecast, size_t first, size_t stop)
+{
+    return std::accumulate(forecast.begin() + first, forecast.begin() + stop, 0.0L) / (stop - first);
+}
+
+/** How far the mean of the slots in [first, stop) is above the mean of the day, as a fraction of the latter. */
+double compute_block_premium(const std::vector<double> &forecast, size_t first, size_t stop)
+{
+    const long double day_mean = compute_mean(forecast, 0, forecast.size());
+    return day_mean <= 0 ? 0 : double(compute_mean(forecast, first, stop) / day_mean - 1);
+}
+
 /** The first clean slot after the dirty stretch that starts at first, or the end of the day. */
 size_t find_stretch_end(const std::vector<bool> &dirty, size_t first)
 {
@@ -256,18 +269,23 @@ void CapacityWithholding::append_dirty_blocks(
         const double block_end = day_begin + stop * _step;
         const int nodes = compute_block_nodes(forecast, slot, stop, block_end);
         if (nodes > 0)
-            append_block(day_begin + slot * _step, block_end, nodes);
+            append_block({ day_begin + slot * _step, block_end, nodes, compute_block_premium(forecast, slot, stop) });
         slot = stop; // clean, or the end of the day
     }
 }
 
 /** A block that starts where the last one ends, at midnight, extends it if both ask for the same nodes. */
-void CapacityWithholding::append_block(double begin, double end, int nodes)
+void CapacityWithholding::append_block(const Block &block)
 {
-    if (!_blocks.empty() && _blocks.back().end == begin && _blocks.back().nodes == nodes)
-        _blocks.back().end = end;
-    else
-        _blocks.push_back({ begin, end, nodes });
+    if (_blocks.empty() || _blocks.back().end != block.begin || _blocks.back().nodes != block.nodes)
+    {
+        _blocks.push_back(block);
+        return;
+    }
+    Block &last = _blocks.back();
+    const double premium_sum = last.premium * (last.end - last.begin) + block.premium * (block.end - block.begin);
+    last.end = block.end;
+    last.premium = premium_sum / (last.end - last.begin);
 }
 
 /** withheld_nodes, or a share of it with block_contrast_sigma. The contrast is how much the forecast falls, on average,
@@ -277,8 +295,7 @@ int CapacityWithholding::compute_block_nodes(
 {
     if (!scales_blocks())
         return _withheld_nodes;
-    const long double block_sum = std::accumulate(forecast.begin() + first, forecast.begin() + stop, 0.0L);
-    const long double block_mean = block_sum / (stop - first);
+    const long double block_mean = compute_mean(forecast, first, stop);
     return scale_nodes_by_contrast(block_mean - forecast_mean_after_block(forecast, stop, block_end));
 }
 

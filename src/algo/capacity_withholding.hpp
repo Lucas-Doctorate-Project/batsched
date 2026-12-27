@@ -41,6 +41,7 @@ protected:
         double begin;
         double end;
         int nodes; // what the plan asks for, before the limits of each event
+        double premium; // how far its forecast is above the mean of its day, as a fraction
     };
 
     void on_schedule_present_updated(double date) override;
@@ -73,7 +74,7 @@ private:
     std::vector<double> forecast_day(double day_begin) const;
     bool is_day_worth_withholding(const std::vector<double> &forecast, const std::vector<bool> &dirty) const;
     void append_dirty_blocks(const std::vector<double> &forecast, const std::vector<bool> &dirty, double day_begin);
-    void append_block(double begin, double end, int nodes);
+    void append_block(const Block &block);
     int compute_block_nodes(const std::vector<double> &forecast, size_t first, size_t stop, double block_end) const;
     long double forecast_mean_after_block(const std::vector<double> &forecast, size_t stop, double block_end) const;
     int scale_nodes_by_contrast(double contrast) const;

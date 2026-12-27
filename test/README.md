@@ -22,6 +22,8 @@ With the experimental Batsim and Batsched binaries on PATH, run the CATS integra
 
 `python3 test/test_capacity_withholding.py -v` covers capacity withholding the same way: EASY with no withheld nodes, arrivals inside a dirty block and walltimes crossing one, a head wider than the cap, a head that fits when a job ends early, non-deferrable jobs, both forecasts, the water and joint signals, withholding only the block in progress, and both adaptive rules.
 
+`python3 test/test_capacity_preemption.py -v` covers capacity preemption the same way: which running jobs pause, when they resume and on which nodes, the checkpoint cost, a job that ends as the block begins, a block cut at midnight, the head of the queue, run times that must not change a decision, the setups in which it equals EASY or `capacity_withholding`, and refused options.
+
 `python3 test/test_greenfilling.py -v` covers Greenfilling the same way: the moving average as the default, the past day's mean and its wake-ups, the head of the queue, a flat, rescaled or altered future intensity, the walltime exemption, non-deferrable jobs, the water signal and refused options.
 
 ``` bash
