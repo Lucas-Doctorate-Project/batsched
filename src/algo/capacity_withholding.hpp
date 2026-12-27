@@ -35,10 +35,6 @@ public:
         SortableJobOrder::CompareInformation *compare_info) override;
 
 protected:
-    void on_schedule_present_updated(double date) override;
-    bool must_traverse_whole_queue() const override;
-
-private:
     // Contiguous dirty slots of the plan
     struct Block
     {
@@ -47,6 +43,18 @@ private:
         int nodes; // what the plan asks for, before the limits of each event
     };
 
+    void on_schedule_present_updated(double date) override;
+    bool must_traverse_whole_queue() const override;
+
+    // For policies that also act on running jobs
+    const Block *find_block_in_progress(double date) const;
+    const Block *find_next_block(double date) const;
+    int compute_withheld_nodes(const Block &block) const;
+    void request_wake_up_at_block_end(double block_end, double date);
+
+    bool _plan_ahead;
+
+private:
     // The adaptive rules
     bool gates_days() const;
     bool scales_blocks() const;
@@ -83,7 +91,6 @@ private:
     void withhold(Rational begin, Rational end, int nodes);
     Schedule::TimeSliceIterator isolate_slice_part(Schedule::TimeSliceIterator slice, Rational begin, Rational end);
     void fill_with_fake_job(Schedule::TimeSliceIterator slice, int nodes);
-    void request_wake_up_at_block_end(double block_end, double date);
 
     // While EASY runs
     bool head_lacks_reservation() const;
@@ -94,7 +101,6 @@ private:
     bool _previous_day;
     int _withheld_nodes;
     double _dirty_fraction;
-    bool _plan_ahead;
     // Negative when the option is absent, since 0 is a valid value for both
     double _min_dirty_premium;
     double _block_contrast_sigma;

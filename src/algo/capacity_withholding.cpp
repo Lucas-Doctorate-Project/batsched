@@ -107,12 +107,12 @@ size_t find_stretch_end(const std::vector<bool> &dirty, size_t first)
 CapacityWithholding::CapacityWithholding(Workload *workload, SchedulingDecision *decision, Queue *queue,
     ResourceSelector *selector, double rjms_delay, rapidjson::Document *options)
     : EasyBackfilling(workload, decision, queue, selector, rjms_delay, options)
+    , _plan_ahead(plan_ahead_option(*options))
     , _trace(required_string(*options, "intensity_trace"), required_string(*options, "intensity_zone"))
     , _property(select_decision_signal(*options, _trace))
     , _previous_day(uses_previous_day(*options, false))
     , _withheld_nodes(withheld_nodes_option(*options))
     , _dirty_fraction(dirty_fraction_option(*options))
-    , _plan_ahead(plan_ahead_option(*options))
     , _min_dirty_premium(adaptive_option(*options, "min_dirty_premium"))
     , _block_contrast_sigma(adaptive_option(*options, "block_contrast_sigma"))
     , _step(_trace.get_sampling_period(_property))
@@ -355,7 +355,9 @@ void CapacityWithholding::on_schedule_present_updated(double date)
         if (!is_withheld_at(block, date))
             continue;
         withhold(Rational(std::max(block.begin, date)), Rational(block.end), std::min(nodes, block.nodes));
-        request_wake_up_at_block_end(block.end, date);
+        // with none waiting, no wake-ups past the workload
+        if (!_queue->is_empty())
+            request_wake_up_at_block_end(block.end, date);
     }
 }
 
@@ -364,6 +366,24 @@ bool CapacityWithholding::is_withheld_at(const Block &block, double date) const
 {
     const bool in_progress = block.begin <= date;
     return block.end > date && (in_progress || _plan_ahead);
+}
+
+/** The block that contains this date, or null. */
+const CapacityWithholding::Block *CapacityWithholding::find_block_in_progress(double date) const
+{
+    for (const auto &block : _blocks)
+        if (block.begin <= date && date < block.end)
+            return &block;
+    return nullptr;
+}
+
+/** The first block that begins after this date, or null. */
+const CapacityWithholding::Block *CapacityWithholding::find_next_block(double date) const
+{
+    for (const auto &block : _blocks)
+        if (block.begin > date)
+            return &block;
+    return nullptr;
 }
 
 /** r_eff for this event. Fewer withheld nodes than at the last event return capacity to the waiting jobs. */
@@ -385,6 +405,12 @@ int CapacityWithholding::compute_withheld_nodes() const
     if (has_non_deferrable_job_waiting())
         return 0;
     return std::max(0, std::min(_withheld_nodes, _nb_machines - head->nb_requested_resources));
+}
+
+/** r_eff in one block, which may ask for fewer nodes than withheld_nodes. */
+int CapacityWithholding::compute_withheld_nodes(const Block &block) const
+{
+    return std::min(compute_withheld_nodes(), block.nodes);
 }
 
 bool CapacityWithholding::has_non_deferrable_job_waiting() const
@@ -434,10 +460,10 @@ void CapacityWithholding::fill_with_fake_job(Schedule::TimeSliceIterator slice, 
     _fake_jobs.push_back(std::move(job));
 }
 
-/** Withheld capacity only reaches waiting jobs at an event. With none waiting, no wake-ups past the workload. */
+/** Withheld capacity only reaches waiting jobs at an event. */
 void CapacityWithholding::request_wake_up_at_block_end(double block_end, double date)
 {
-    if (!_queue->is_empty() && _pending_block_ends.insert(block_end).second)
+    if (_pending_block_ends.insert(block_end).second)
         _decision->add_call_me_later(block_end, date);
 }
 
