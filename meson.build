@@ -69,6 +69,8 @@ src = [
     'src/algo/green_window_intensity.hpp',
     'src/algo/green_window_options.cpp',
     'src/algo/green_window_search.cpp',
+    'src/algo/job_splitter.cpp',
+    'src/algo/job_splitter.hpp',
     'src/algo/killer2.cpp',
     'src/algo/killer2.hpp',
     'src/algo/killer.cpp',
