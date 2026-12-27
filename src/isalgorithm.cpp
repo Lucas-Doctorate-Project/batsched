@@ -49,6 +49,12 @@ void ISchedulingAlgorithm::on_job_release(double date, const vector<string> &job
                                    job_ids.end());
 }
 
+void ISchedulingAlgorithm::on_job_profile(const string &job_id, const rapidjson::Value &profile)
+{
+    (void) job_id;
+    (void) profile;
+}
+
 void ISchedulingAlgorithm::on_job_end(double date, const vector<string> &job_ids)
 {
     (void) date;
@@ -63,6 +69,12 @@ void ISchedulingAlgorithm::on_job_killed(double date, const std::vector<string> 
     _jobs_killed_recently.insert(_jobs_killed_recently.end(),
                                  job_ids.begin(),
                                  job_ids.end());
+}
+
+void ISchedulingAlgorithm::on_job_progress(const string &job_id, double progress)
+{
+    (void) job_id;
+    (void) progress;
 }
 
 void ISchedulingAlgorithm::on_machine_state_changed(double date, IntervalSet machines, int new_state)

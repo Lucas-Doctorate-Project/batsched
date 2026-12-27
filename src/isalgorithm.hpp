@@ -50,6 +50,16 @@ public:
      * @param[in] job_ids The identifiers of the jobs which have been released
      */
     virtual void on_job_release(double date, const std::vector<std::string> & job_ids);
+
+    /**
+     * @brief This function is called when a job has been released with its profile, just before on_job_release
+     * @details Batsim only forwards the profiles with --forward-profiles-on-submission. A profile tells how long the
+     *          job really runs, so it must not guide any decision.
+     * @param[in] job_id The identifier of the released job
+     * @param[in] profile The profile, as in the workload
+     */
+    virtual void on_job_profile(const std::string & job_id, const rapidjson::Value & profile);
+
     /**
      * @brief This function is called when jobs have been finished
      * @param[in] date The date at which the jobs have been finished
@@ -63,6 +73,13 @@ public:
      * @param[in] job_ids The identifiers of the jobs which have been finished
      */
     virtual void on_job_killed(double date, const std::vector<std::string> & job_ids);
+
+    /**
+     * @brief This function is called for each killed job whose progress is known, just before on_job_killed
+     * @param[in] job_id The identifier of the killed job
+     * @param[in] progress The share of the job's work that was done, in [0, 1]
+     */
+    virtual void on_job_progress(const std::string & job_id, double progress);
 
     /**
      * @brief This function is called when the power state of some machines have been changed

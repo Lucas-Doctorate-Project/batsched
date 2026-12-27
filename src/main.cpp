@@ -434,6 +434,8 @@ void run(Network & n, ISchedulingAlgorithm * algo, SchedulingDecision & d,
 
                 workload.add_job_from_json_object(event_data["job"], job_id, current_date);
 
+                if (event_data.HasMember("profile"))
+                    algo->on_job_profile(job_id, event_data["profile"]);
                 algo->on_job_release(current_date, {job_id});
             }
             else if (event_type == "JOB_COMPLETED")
@@ -459,6 +461,10 @@ void run(Network & n, ISchedulingAlgorithm * algo, SchedulingDecision & d,
                 {
                     string job_id = itr->name.GetString();
                     job_ids.push_back(job_id);
+
+                    // The progress of a sequence of profiles is nested, with no single value
+                    if (itr->value.HasMember("progress"))
+                        algo->on_job_progress(job_id, itr->value["progress"].GetDouble());
                 }
 
                 algo->on_job_killed(current_date, job_ids);
