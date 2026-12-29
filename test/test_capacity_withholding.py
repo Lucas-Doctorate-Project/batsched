@@ -127,6 +127,15 @@ class CapacityWithholdingTest(unittest.TestCase):
         schedule = self.run_schedule([("wide", 7200, 70000, 100)], extra={"wide": {"res": 2}})
         self.assertEqual(schedule, {"wide": 7200})
 
+    def test_head_starts_beside_the_withheld_node_when_a_job_ends_early(self):
+        # "full" starts at 900 and asks for both nodes until 8100, where the head is reserved. It ends at 5900, inside the
+        # block, and leaves both nodes free: one is withheld and the other is enough for the head.
+        specs = [("first", 0, 900, 900), ("full", 1, 7200, 5000), ("head", 2, 3600, 100)]
+        for plan_ahead in (True, False):
+            with self.subTest(plan_ahead=plan_ahead):
+                schedule = self.run_schedule(specs, options={"plan_ahead": plan_ahead}, extra={"full": {"res": 2}})
+                self.assertEqual(schedule, {"first": 0, "full": 900, "head": 5900})
+
     def test_event_inside_a_block_with_no_free_node(self):
         # "full" holds both nodes when the block begins, so nothing is withheld there; "c" wakes the scheduler inside it.
         specs = [("full", 0, 7200, 7000), ("b", 100, 900, 100), ("c", 4000, 900, 100)]

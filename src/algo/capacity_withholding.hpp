@@ -56,8 +56,8 @@ private:
 
     // Before EASY runs
     void remove_fake_jobs();
+    void drop_reservations();
     bool forget_passed_block_ends(double date);
-    bool drop_stale_reservations(double date);
     bool issue_plan_on_new_day(double date);
 
     // The day-ahead plan

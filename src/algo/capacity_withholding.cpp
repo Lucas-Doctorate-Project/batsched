@@ -156,11 +156,11 @@ void CapacityWithholding::make_decisions(
         return EasyBackfilling::make_decisions(date, update_info, compare_info);
 
     remove_fake_jobs();
+    drop_reservations();
     const bool block_ended = forget_passed_block_ends(date);
-    const bool reservation_dropped = drop_stale_reservations(date);
     const bool plan_issued = issue_plan_on_new_day(date);
     // capacity that came back without a job ending: EASY would only try the new arrivals otherwise
-    _capacity_returned = block_ended || reservation_dropped || plan_issued;
+    _capacity_returned = block_ended || plan_issued;
     EasyBackfilling::make_decisions(date, update_info, compare_info);
 }
 
@@ -182,15 +182,13 @@ bool CapacityWithholding::forget_passed_block_ends(double date)
     return any_passed;
 }
 
-/** EASY skips the traversal when withheld nodes leave none free, so the head may keep a start that passed without
- * an event (the walltime end of a job that ended early). Its reservation is dropped, to be placed again from now. */
-bool CapacityWithholding::drop_stale_reservations(double date)
+/** The head is placed again at every event, after the fake jobs. They take the lowest-numbered free nodes of each
+ * slice, so a reservation still in the schedule would push them to other nodes while it lasts. The head needs the same
+ * nodes throughout, and would lose both groups. */
+void CapacityWithholding::drop_reservations()
 {
-    if (_schedule.begin()->end >= date)
-        return false;
     for (auto it = _queue->begin(); it != _queue->end(); ++it)
         _schedule.remove_job_if_exists((*it)->job);
-    return true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

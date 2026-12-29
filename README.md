@@ -90,7 +90,7 @@ By default every block withholds the same number of nodes, even on a day when th
 - `min_dirty_premium` skips whole days. A day has blocks only if the mean of its dirty slots is at least this fraction above the mean of the day. With 0.1, a day with a mean of 300 g/kWh needs dirty slots of 330 g/kWh or more on average.
 - `block_contrast_sigma` scales each block. The contrast is the mean of the block minus the mean of the six hours after it, when the withheld work tends to run. The block withholds `withheld_nodes * min(1, contrast / (2 * block_contrast_sigma))` nodes, and none if the contrast is not positive. Use the standard deviation of the signal, taken from data before the run. One deviation of contrast then withholds half of the nodes, and two or more withhold all of them. The trace step must divide six hours, and `known_future` needs six hours of trace after each block.
 
-- Running jobs and the reservation of the queue's head never move.
+- Running jobs never move. The head of the queue is reserved again at every event, before anything backfills, so it starts as soon as it fits beside the withheld nodes.
 - A head that needs more than the nodes left shrinks the withholding while it waits, so it never starves.
 - Nothing is withheld while a non-deferrable job waits.
 - With `withheld_nodes = 0` (default) the variant is EASY.
