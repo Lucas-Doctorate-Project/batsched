@@ -391,6 +391,7 @@ void run(Network & n, ISchedulingAlgorithm * algo, SchedulingDecision & d,
         double message_date = doc["now"].GetDouble();
         double current_date = message_date;
         bool requested_callback_received = false;
+        bool call_came_early = false;
 
         // Let's handle all received events
         const r::Value & events_array = doc["events"];
@@ -475,7 +476,9 @@ void run(Network & n, ISchedulingAlgorithm * algo, SchedulingDecision & d,
             else if (event_type == "REQUESTED_CALL")
             {
                 requested_callback_received = true;
-                algo->on_requested_call(current_date);
+                call_came_early = d.ask_again_if_early(current_date);
+                if (!call_came_early)
+                    algo->on_requested_call(current_date);
             }
             else if (event_type == "ANSWER")
             {
@@ -553,9 +556,9 @@ void run(Network & n, ISchedulingAlgorithm * algo, SchedulingDecision & d,
         bool requested_callback_only = requested_callback_received && (events_array.Size() == 1);
 
         // After SIMULATION_ENDS, only send the empty acknowledgement below.
-        // Also skip make_decisions if this message is just a callback.
+        // Also skip make_decisions if this message is just a callback, when asked to or when the callback came early.
         if (!simulation_finished &&
-            !(!call_make_decisions_on_single_nop && requested_callback_only))
+            !((!call_make_decisions_on_single_nop || call_came_early) && requested_callback_only))
         {
             SortableJobOrder::UpdateInformation update_info(current_date);
             algo->make_decisions(message_date, &update_info, compare_info);

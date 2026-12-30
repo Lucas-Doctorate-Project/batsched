@@ -7,6 +7,13 @@
 namespace n = network;
 using namespace std;
 
+namespace
+{
+// Batsim's clock gathers rounding errors, so a call may come about a microsecond before its date. This is far
+// above such an error, and far below the second that separates two dates of a workload.
+const double EARLY_CALL_TOLERANCE_SECONDS = 1e-3;
+}
+
 SchedulingDecision::SchedulingDecision()
 {
     _proto_writer = new JsonProtocolWriter;
@@ -77,7 +84,18 @@ void SchedulingDecision::add_set_job_metadata(const string &job_id,
 
 void SchedulingDecision::add_call_me_later(double future_date, double date)
 {
+    _awaited_calls.insert(future_date);
     _proto_writer->append_call_me_later(future_date, date);
+}
+
+bool SchedulingDecision::ask_again_if_early(double date)
+{
+    _awaited_calls.erase(_awaited_calls.begin(), _awaited_calls.upper_bound(date));
+    if (_awaited_calls.empty() || *_awaited_calls.begin() - date > EARLY_CALL_TOLERANCE_SECONDS)
+        return false;
+
+    add_call_me_later(*_awaited_calls.begin(), date);
+    return true;
 }
 
 void SchedulingDecision::add_scheduler_finished_submitting_jobs(double date)

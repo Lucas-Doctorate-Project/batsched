@@ -1,7 +1,8 @@
 #pragma once
 
-#include <vector>
+#include <set>
 #include <string>
+#include <vector>
 
 #include <intervalset.hpp>
 
@@ -47,6 +48,10 @@ public:
                               double date);
 
     void add_call_me_later(double future_date, double date);
+
+    /** Whether Batsim called before the date it was asked for. If so, the call is asked again. */
+    bool ask_again_if_early(double date);
+
     void add_scheduler_finished_submitting_jobs(double date);
 
     void add_query_energy_consumption(double date);
@@ -61,4 +66,5 @@ public:
 
 private:
     AbstractProtocolWriter * _proto_writer = nullptr;
+    std::set<double> _awaited_calls; //!< The dates asked for whose call has not come yet
 };

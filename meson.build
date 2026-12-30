@@ -154,6 +154,23 @@ csv_parser_tests = executable('test-csv-parser',
 )
 test('csv-parser', csv_parser_tests, args: [join_paths(meson.current_build_dir(), 'csv-parser-test.csv')])
 
+requested_call_tests = executable('test-requested-calls',
+    'test/test_requested_calls.cpp',
+    'src/decision.cpp',
+    'src/pempek_assert.cpp',
+    'src/protocol.cpp',
+    include_directories: include_dir,
+    dependencies: batsched_deps
+)
+test('requested-calls', requested_call_tests)
+
+early_call_tests = executable('test-early-calls',
+    'test/test_early_calls.cpp',
+    include_directories: include_directories('test'),
+    dependencies: [libzmq_dep, intervalset_dep, rapidjson_dep, boost_dep, gmpxx_dep]
+)
+test('early-calls', early_call_tests, args: [batsched, join_paths(meson.current_build_dir(), 'early-calls-test.csv')])
+
 joint_tests = executable('test-joint-signal',
     'test/test_joint_signal.cpp', 'src/algo/csv_parser.cpp',
     include_directories: include_directories('src/algo'),
